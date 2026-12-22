@@ -1,13 +1,6 @@
 'use client';
 
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -39,6 +32,15 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
+import { DesktopUpdateButton } from '@/components/desktop-update-button';
+import {
+  MODELS,
+  STEP_LABELS,
+  StepBack,
+  MarkdownPreview,
+  isAbortError,
+  waitWithCountdown,
+} from '@/components/wizard-shared';
 import {
   correctStudyTranscript,
   correctionSignature,
@@ -79,11 +81,6 @@ import {
   validateAudioFile,
 } from '@/lib/iai-workflow';
 
-const StudyMarkdown = lazy(() =>
-  import('@/components/study-markdown').then((module) => ({
-    default: module.StudyMarkdown,
-  })),
-);
 const IAI_API_BASE = 'https://www.iai.nkust.edu.tw/aihub/v1';
 const LOCAL_TEST_API_BASE = 'http://127.0.0.1:4174/v1';
 const LOCAL_AUDIO_BRIDGE = '/api/audio';
@@ -107,13 +104,6 @@ type Phase =
   | 'error'
   | 'cancelled';
 type FailedStage = 'transcription' | 'correction' | 'summary' | null;
-type ModelOption = {
-  alias: string;
-  proposedBase: string;
-  input: number;
-  output: number;
-  use: string;
-};
 type StatusMessage = { title: string; detail: string };
 type BridgeEvent = {
   type?: 'progress' | 'result' | 'error';
@@ -149,56 +139,6 @@ type WebMcpContext = {
   ) => void | Promise<void>;
 };
 
-const MODELS: ModelOption[] = [
-  {
-    alias: 'Nkust',
-    proposedBase: 'Nkust',
-    input: 0.09,
-    output: 0.34,
-    use: '高科校內專屬語言模型',
-  },
-  {
-    alias: 'Furen-omni',
-    proposedBase: 'nemotron-omni-30b',
-    input: 0.1,
-    output: 0.2,
-    use: '多模態與一般整理',
-  },
-  {
-    alias: 'Furen-std',
-    proposedBase: 'nemotron-3-super-120b',
-    input: 0.15,
-    output: 0.3,
-    use: '穩定、均衡的文字整理',
-  },
-  {
-    alias: 'Furen-coder',
-    proposedBase: 'nemotron-3-super-120b',
-    input: 0.2,
-    output: 0.4,
-    use: '程式設計與技術課程',
-  },
-  {
-    alias: 'Furen-large',
-    proposedBase: 'nemotron-3-super-120b',
-    input: 0.2,
-    output: 0.4,
-    use: '長篇內容與複雜脈絡',
-  },
-  {
-    alias: 'Furen-max',
-    proposedBase: 'nvidia-nemotron-3-ultra-550b-a55b',
-    input: 0.5,
-    output: 1,
-    use: '最高階整理與推理',
-  },
-];
-const STEP_LABELS = ['驗證', '錄音', '輸出', '要求', '處理', '結果'];
-
-function isAbortError(error: unknown) {
-  return error instanceof DOMException && error.name === 'AbortError';
-}
-
 function runtimeApiBase() {
   if (
     typeof window !== 'undefined' &&
@@ -208,255 +148,6 @@ function runtimeApiBase() {
     return LOCAL_TEST_API_BASE;
   }
   return '/api/iai';
-}
-
-async function waitWithCountdown(
-  milliseconds: number,
-  signal: AbortSignal,
-  onTick: (seconds: number) => void,
-) {
-  const end = Date.now() + milliseconds;
-  while (Date.now() < end) {
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    onTick(Math.max(1, Math.ceil((end - Date.now()) / 1000)));
-    await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(
-        resolve,
-        Math.min(1000, end - Date.now()),
-      );
-      signal.addEventListener(
-        'abort',
-        () => {
-          window.clearTimeout(timeout);
-          reject(new DOMException('Aborted', 'AbortError'));
-        },
-        { once: true },
-      );
-    });
-  }
-}
-
-function StepBack({
-  onClick,
-  children = '上一步',
-}: {
-  onClick: () => void;
-  children?: ReactNode;
-}) {
-  return (
-    <button type="button" className="back-link" onClick={onClick}>
-      <ArrowLeft size={16} />
-      {children}
-    </button>
-  );
-}
-
-function MarkdownPreview({ markdown }: { markdown: string }) {
-  return (
-    <Suspense fallback={<p>正在載入筆記排版…</p>}>
-      <StudyMarkdown markdown={markdown} />
-    </Suspense>
-  );
-}
-
-type DesktopUpdaterState = {
-  status:
-    | 'idle'
-    | 'checking'
-    | 'up-to-date'
-    | 'available'
-    | 'downloading'
-    | 'installing'
-    | 'error';
-  currentVersion: string;
-  latestVersion: string;
-  releaseUrl: string;
-  releaseNotes?: string;
-  publishedAt?: string;
-  assetName: string;
-  assetUrl: string;
-  percent: number;
-  message: string;
-};
-
-type DesktopUpdaterBridge = {
-  getStatus: () => Promise<DesktopUpdaterState>;
-  checkForUpdates: () => Promise<DesktopUpdaterState>;
-  startUpdate: () => Promise<DesktopUpdaterState>;
-  onStatusChange: (
-    callback: (state: DesktopUpdaterState) => void,
-  ) => () => void;
-};
-
-function getDesktopUpdater(): DesktopUpdaterBridge | undefined {
-  if (typeof window === 'undefined') return undefined;
-  return (window as unknown as { desktopUpdater?: DesktopUpdaterBridge })
-    .desktopUpdater;
-}
-
-function DesktopUpdateButton() {
-  const [hasBridge, setHasBridge] = useState(false);
-  const [updateState, setUpdateState] = useState<DesktopUpdaterState | null>(
-    null,
-  );
-  const [modalOpen, setModalOpen] = useState(false);
-
-  useEffect(() => {
-    const bridge = getDesktopUpdater();
-    if (!bridge) return;
-    setHasBridge(true);
-    let active = true;
-    bridge
-      .getStatus()
-      .then((state) => {
-        if (active && state) setUpdateState(state);
-      })
-      .catch(() => {});
-    const unsubscribe = bridge.onStatusChange((state) => {
-      if (active) setUpdateState(state);
-    });
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, []);
-
-  if (!hasBridge) {
-    return null;
-  }
-
-  const status = updateState?.status ?? 'idle';
-  const busy =
-    status === 'downloading' || status === 'installing' || status === 'checking';
-  const hasUpdate = status === 'available';
-
-  const label =
-    status === 'checking'
-      ? '檢查更新中…'
-      : status === 'downloading'
-        ? `下載更新中 ${updateState?.percent ?? 0}%`
-        : status === 'installing'
-          ? '正在啟動更新安裝…'
-          : status === 'available'
-            ? `發現新版 v${updateState?.latestVersion}`
-            : '檢查更新';
-
-  const handleTriggerClick = async () => {
-    const bridge = getDesktopUpdater();
-    if (!bridge || status === 'downloading' || status === 'installing') return;
-    if (status === 'available') {
-      setModalOpen(true);
-      return;
-    }
-    const next = await bridge.checkForUpdates().catch(() => null);
-    if (next) setUpdateState(next);
-    setModalOpen(true);
-  };
-
-  return (
-    <>
-      <button
-        type="button"
-        className={`desktop-update-pill ${hasUpdate ? 'is-available' : 'is-idle'} ${status === 'error' ? 'is-error' : ''}`}
-        disabled={status === 'downloading' || status === 'installing'}
-        title={
-          hasUpdate
-            ? `發現新版本 v${updateState?.latestVersion}（目前 v${updateState?.currentVersion}），點擊查看更新內容`
-            : '檢查 GitHub Releases 是否有最新版本'
-        }
-        onClick={() => void handleTriggerClick()}
-      >
-        {busy ? (
-          <LoaderCircle size={14} className="spin" />
-        ) : hasUpdate ? (
-          <Download size={14} />
-        ) : (
-          <RefreshCw size={13} />
-        )}
-        <span>{label}</span>
-      </button>
-
-      {modalOpen && updateState && (
-        <div
-          className="update-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="檢查版本更新"
-          onClick={() => {
-            if (status !== 'downloading' && status !== 'installing') {
-              setModalOpen(false);
-            }
-          }}
-        >
-          <div
-            className="update-modal"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="update-modal-head">
-              <h3>
-                {hasUpdate
-                  ? `發現新版本 v${updateState.latestVersion}`
-                  : status === 'error'
-                    ? '檢查更新失敗'
-                    : `目前已是最新版本 v${updateState.currentVersion}`}
-              </h3>
-              <p className="update-version-meta">
-                目前安裝版本：<code>v{updateState.currentVersion}</code>
-                {updateState.latestVersion &&
-                  ` · GitHub 最新版本：v${updateState.latestVersion}`}
-              </p>
-            </div>
-
-            {status === 'error' && updateState.message && (
-              <p className="update-error-text">{updateState.message}</p>
-            )}
-
-            <div className="update-notes-box">
-              <p className="update-notes-label">最新版本更新內容</p>
-              <pre className="update-notes-pre">
-                {updateState.releaseNotes ||
-                  '此版本未提供額外更新說明，可前往 GitHub Releases 頁面查看完整紀錄。'}
-              </pre>
-            </div>
-
-            {status === 'downloading' && (
-              <p className="update-progress-text">
-                正在下載新版安裝程式：{updateState.percent}%…
-              </p>
-            )}
-            {status === 'installing' && (
-              <p className="update-progress-text">
-                下載完成，正在啟動新版安裝程式…
-              </p>
-            )}
-
-            <div className="update-modal-actions">
-              <Button
-                variant="outline"
-                disabled={status === 'downloading' || status === 'installing'}
-                onClick={() => setModalOpen(false)}
-              >
-                {hasUpdate ? '稍後再說' : '關閉'}
-              </Button>
-              {hasUpdate && (
-                <Button
-                  className="download-action"
-                  disabled={status === 'downloading' || status === 'installing'}
-                  onClick={() => {
-                    const bridge = getDesktopUpdater();
-                    if (!bridge) return;
-                    void bridge.startUpdate();
-                  }}
-                >
-                  <Download size={16} /> 確認並開始更新
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-    </>
-  );
 }
 
 export default function Home() {
@@ -2024,7 +1715,7 @@ export default function Home() {
                   : '上傳並產生校正逐字稿'}
               </Button>
               <p className="size-note">
-                開始後請保持頁面開啟；30 MB 長錄音上傳與 IAI
+                開始後請保持頁面開啟；{MAX_FILE_MB} MB 長錄音上傳與 IAI
                 模型回傳都需要時間。
               </p>
             </div>

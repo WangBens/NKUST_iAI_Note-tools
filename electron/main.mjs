@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   createWriteStream,
@@ -14,9 +15,14 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   compareSemver,
+  extractSha256Digest,
+  findChecksumsAsset,
   GITHUB_LATEST_RELEASE_URL,
   GITHUB_RELEASES_PAGE_URL,
+  isTrustedReleaseUrl,
+  parseSha256Sums,
   pickReleaseAsset,
+  verifySha256Hex,
 } from "./updater-utils.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +42,8 @@ let updaterState = {
   publishedAt: "",
   assetName: "",
   assetUrl: "",
+  assetSha256: "",
+  checksumsUrl: "",
   percent: 0,
   message: "",
 };
@@ -110,6 +118,7 @@ async function checkForUpdates(manual = false) {
       process.platform,
       process.arch,
     );
+    const checksumsAsset = findChecksumsAsset(release?.assets);
     return setUpdaterState({
       status: "available",
       currentVersion,
@@ -119,6 +128,8 @@ async function checkForUpdates(manual = false) {
       publishedAt,
       assetName: asset?.name || "",
       assetUrl: asset?.browser_download_url || "",
+      assetSha256: extractSha256Digest(asset) || "",
+      checksumsUrl: checksumsAsset?.browser_download_url || "",
       percent: 0,
       message: "",
     });
@@ -131,6 +142,23 @@ async function checkForUpdates(manual = false) {
   }
 }
 
+async function resolveExpectedSha256() {
+  if (updaterState.assetSha256) {
+    return updaterState.assetSha256;
+  }
+  if (!updaterState.checksumsUrl || !isTrustedReleaseUrl(updaterState.checksumsUrl)) {
+    return null;
+  }
+  const res = await fetch(updaterState.checksumsUrl, {
+    headers: {
+      "User-Agent": `NKUST-iAI-Note-Tools/${app.getVersion()}`,
+    },
+  });
+  if (!res.ok) return null;
+  const text = await res.text();
+  return parseSha256Sums(text, updaterState.assetName);
+}
+
 async function startAutoUpdate() {
   if (
     updaterState.status === "downloading" ||
@@ -138,7 +166,7 @@ async function startAutoUpdate() {
   ) {
     return updaterState;
   }
-  if (!updaterState.assetUrl) {
+  if (!updaterState.assetUrl || !isTrustedReleaseUrl(updaterState.assetUrl)) {
     await shell.openExternal(updaterState.releaseUrl || GITHUB_RELEASES_PAGE_URL);
     return updaterState;
   }
@@ -154,6 +182,13 @@ async function startAutoUpdate() {
   const destPath = join(updateDir, safeName);
 
   try {
+    const expectedSha256 = await resolveExpectedSha256();
+    if (!expectedSha256) {
+      throw new Error(
+        "此版本缺少可驗證的 SHA-256 校驗碼，為確保安全已中止自動執行；請至 GitHub Releases 手動下載。",
+      );
+    }
+
     const response = await fetch(updaterState.assetUrl, {
       headers: {
         "User-Agent": `NKUST-iAI-Note-Tools/${app.getVersion()}`,
@@ -166,6 +201,7 @@ async function startAutoUpdate() {
     const totalBytes = Number(response.headers.get("content-length") || 0);
     let receivedBytes = 0;
     let lastPercent = -1;
+    const hasher = createHash("sha256");
     const fileStream = createWriteStream(destPath);
     const reader = response.body.getReader();
 
@@ -175,8 +211,10 @@ async function startAutoUpdate() {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-          receivedBytes += value.byteLength;
-          if (!fileStream.write(Buffer.from(value))) {
+          const chunk = Buffer.from(value);
+          hasher.update(chunk);
+          receivedBytes += chunk.byteLength;
+          if (!fileStream.write(chunk)) {
             await new Promise((r) => fileStream.once("drain", r));
           }
           if (totalBytes > 0) {
@@ -196,6 +234,18 @@ async function startAutoUpdate() {
         reject(err);
       }
     });
+
+    const actualSha256 = hasher.digest("hex");
+    if (!verifySha256Hex(actualSha256, expectedSha256)) {
+      try {
+        if (existsSync(destPath)) unlinkSync(destPath);
+      } catch {
+        /* ignore cleanup failure */
+      }
+      throw new Error(
+        "下載檔案的 SHA-256 完整性驗證失敗，已刪除檔案並中止安裝。",
+      );
+    }
 
     setUpdaterState({ status: "installing", percent: 100, message: "" });
 

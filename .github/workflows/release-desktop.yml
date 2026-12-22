@@ -12,7 +12,7 @@ on:
         default: "v1.3.0"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-desktop:
@@ -34,10 +34,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
@@ -54,12 +54,11 @@ jobs:
 
       - name: Package Desktop Application (${{ matrix.platform }})
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: pnpm exec electron-builder ${{ matrix.args }} --publish never
 
       - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-${{ matrix.platform }}
           path: |
@@ -74,16 +73,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@48b5f213c81028ace310571dc5ec0fbbca0b2947 # v4
         with:
           gradle-version: "8.10.2"
 
@@ -105,7 +104,7 @@ jobs:
           ls -lh out-apk/
 
       - name: Upload Android APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mobile-android
           path: android/out-apk/*.apk
@@ -113,20 +112,24 @@ jobs:
   publish-release:
     needs: [build-desktop, build-android]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download All Platform Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: artifacts
 
-      - name: Flatten Release Files
+      - name: Flatten Release Files & Generate SHA256SUMS.txt
         run: |
           mkdir -p dist-release
           find artifacts -type f \( -name "*.exe" -o -name "*.dmg" -o -name "*.zip" -o -name "*.AppImage" -o -name "*.deb" -o -name "*.apk" \) -exec cp {} dist-release/ \;
+          (cd dist-release && sha256sum * > SHA256SUMS.txt)
+          cat dist-release/SHA256SUMS.txt
           ls -lh dist-release/
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ inputs.tag_name || github.ref_name }}
           name: "${{ inputs.tag_name || github.ref_name }}｜知音筆記 NKUST iAI Note Tools (Windows / macOS / Linux / Android)"
@@ -143,12 +146,7 @@ jobs:
             - **macOS (Apple Silicon `arm64` / Intel `x64`)**：下載 `.dmg` 或 `.zip`
             - **Linux (x64)**：下載 `.AppImage`（通用免安裝）或 `.deb`（Ubuntu / Debian 安裝包）
             - **Android 手機**：下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk` 直接安裝使用（支援手機選取錄音檔與直接下載 `.md` 筆記至「下載」資料夾）
-
-            ### ✨ 本版亮點與版本更新（v1.3.0）
-            - **新增 Android 手機版 APK**：正式於 Releases 同步提供 Android 手機安裝包，隨時隨地用手機上傳課堂錄音整理筆記。
-            - **「檢查更新」按鈕＋更新內容確認彈窗**：桌面版左上角新增常駐 **「檢查更新」** 按鈕（同時支援啟動自動背景搜尋新版）；點擊後會彈出視窗顯示**最新版本更新內容**，待使用者按下**「確認並開始更新」**後才開始下載並安裝更新。
-            - **介面視覺優化與開源連結**：主畫面底部新增開源專案連結（`https://github.com/WangBens/NKUST_iAI_Note-tools`），並隱藏右側多餘捲軸使桌面介面更俐落乾淨。
-            - **LaTeX 渲染防崩潰與 `<system_rules>` / `<lecture_transcript>` 隔離**：修復 72% LaTeX 暫停問題，全 6 款高科 iAI 模型實機通過 LaTeX 匯出驗證（120/120 自動化測試全數通過）。
+            - **完整性校驗**：本版隨附 `SHA256SUMS.txt`，桌面版自動更新器於執行安裝檔前會自動比對 SHA-256 雜湊值。
           files: dist-release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

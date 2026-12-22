@@ -72,6 +72,7 @@ async function finalizeDirectMarkdown(rawReply: string, sourceText: string) {
           {
             note: '',
             repairs: [],
+            status: 'complete',
             sections: [
               {
                 topicId: 'direct',

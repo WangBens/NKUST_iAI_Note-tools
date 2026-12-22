@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,13 +23,25 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
-    private static final String APP_URL = "https://studynotes.wangbens.com/";
+    private static final String APP_HOST = "studynotes.wangbens.com";
+    private static final String APP_URL = "https://" + APP_HOST + "/";
     private static final int FILE_CHOOSER_REQUEST = 1001;
+    private static final int MAX_DOWNLOAD_TEXT_CHARS = 10 * 1024 * 1024;
 
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private volatile boolean isTrustedOrigin = false;
+
+    private static boolean isTrustedAppUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        Uri uri = Uri.parse(url);
+        return uri != null
+            && "https".equalsIgnoreCase(uri.getScheme())
+            && APP_HOST.equalsIgnoreCase(uri.getHost());
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -43,8 +56,11 @@ public class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(true);
-        settings.setAllowContentAccess(true);
+        // Restrict local file/content URI access to prevent XSS from reading device files
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setUseWideViewPort(true);
         settings.setLoadWithOverviewMode(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
@@ -55,10 +71,10 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                if (uri != null && "studynotes.wangbens.com".equalsIgnoreCase(uri.getHost())) {
+                if (uri != null && isTrustedAppUrl(uri.toString())) {
                     return false;
                 }
-                if (uri != null) {
+                if (uri != null && ("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     } catch (Exception ignored) {
@@ -68,10 +84,21 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                isTrustedOrigin = isTrustedAppUrl(url);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                // Intercept blob: anchor downloads so .md and .json exports save directly to Android Downloads
+                isTrustedOrigin = isTrustedAppUrl(url);
+                if (!isTrustedOrigin) {
+                    return;
+                }
+                // Only inject blob download hook on our own trusted HTTPS origin
                 String js = "(function(){"
+                    + "if(window.location.origin !== 'https://" + APP_HOST + "') return;"
                     + "if(window.__androidDownloadHooked) return;"
                     + "window.__androidDownloadHooked = true;"
                     + "var origClick = HTMLAnchorElement.prototype.click;"
@@ -97,6 +124,9 @@ public class MainActivity extends Activity {
                 ValueCallback<Uri[]> callback,
                 FileChooserParams params
             ) {
+                if (!isTrustedOrigin) {
+                    return false;
+                }
                 if (filePathCallback != null) {
                     filePathCallback.onReceiveValue(null);
                 }
@@ -149,10 +179,20 @@ public class MainActivity extends Activity {
     private class AndroidDownloadBridge {
         @JavascriptInterface
         public void saveTextFile(String filename, String content) {
-            String safeName = (filename == null || filename.trim().isEmpty())
+            if (!isTrustedOrigin || content == null || content.length() > MAX_DOWNLOAD_TEXT_CHARS) {
+                return;
+            }
+            String baseName = (filename == null || filename.trim().isEmpty())
                 ? "study_notes.md"
-                : filename.replaceAll("[\\\\/:*?\"<>|]+", "_");
-            String mime = safeName.endsWith(".json") ? "application/json" : "text/markdown";
+                : new File(filename).getName().replaceAll("[\\\\/:*?\"<>|]+", "_");
+            String lower = baseName.toLowerCase(Locale.ROOT);
+            if (!lower.endsWith(".md") && !lower.endsWith(".json") && !lower.endsWith(".txt")) {
+                baseName = baseName + ".md";
+            }
+            String safeName = baseName;
+            String mime = safeName.toLowerCase(Locale.ROOT).endsWith(".json")
+                ? "application/json"
+                : "text/markdown";
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     ContentValues values = new ContentValues();

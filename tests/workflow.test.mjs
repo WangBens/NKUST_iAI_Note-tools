@@ -22,15 +22,17 @@ import {
   validateAudioFile,
 } from '../lib/iai-workflow.ts';
 
-test('30 MB files are accepted and larger files are rejected', () => {
+test('100 MB files are accepted and larger files are rejected with dynamic MAX_FILE_MB message', () => {
   assert.deepEqual(
     validateAudioFile({ name: 'lecture.m4a', size: MAX_FILE_BYTES }),
     { ok: true },
   );
-  assert.equal(
-    validateAudioFile({ name: 'lecture.mp3', size: MAX_FILE_BYTES + 1 }).ok,
-    false,
-  );
+  const rejected = validateAudioFile({
+    name: 'lecture.mp3',
+    size: MAX_FILE_BYTES + 1,
+  });
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.message, /100 MB/);
 });
 
 test('file validation rejects unsupported and empty files', () => {

@@ -8,6 +8,8 @@ import { basename, extname, join } from "node:path";
 import ffmpegStatic from "ffmpeg-static";
 import { requestChatResponse } from "./upstream-chat.mjs";
 import {
+  MAX_FILE_BYTES,
+  MAX_FILE_MB,
   cleanTranscriptRepetition,
   isBudgetExceededMessage,
   mergeTranscriptSegments,
@@ -25,7 +27,7 @@ const IAI_ASR_URL =
 const IAI_CHAT_URL =
   process.env.IAI_CHAT_URL ||
   "https://www.iai.nkust.edu.tw/aihub/v1/chat/completions";
-const MAX_AUDIO_BYTES = 100 * 1024 * 1024;
+const MAX_AUDIO_BYTES = MAX_FILE_BYTES;
 const MAX_REQUEST_BYTES = MAX_AUDIO_BYTES + 1024 * 1024;
 const MAX_CHAT_REQUEST_BYTES = 2 * 1024 * 1024;
 const CHAT_HEARTBEAT_MS = Math.max(
@@ -184,7 +186,7 @@ async function readRequest(request, maxBytes = MAX_REQUEST_BYTES) {
       const error = new Error(
         maxBytes === MAX_CHAT_REQUEST_BYTES
           ? "LLM 請求內容過大。"
-          : "本機處理器最多接受 30 MB 錄音。",
+          : `本機處理器最多接受 ${MAX_FILE_MB} MB 錄音。`,
       );
       error.status = 413;
       throw error;
@@ -537,7 +539,7 @@ async function handleTranscription(request, response, origin) {
       throw error;
     }
     if (audio.size > MAX_AUDIO_BYTES) {
-      const error = new Error("單一錄音檔不可超過 30 MB。");
+      const error = new Error(`單一錄音檔不可超過 ${MAX_FILE_MB} MB。`);
       error.status = 413;
       throw error;
     }

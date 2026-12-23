@@ -133,8 +133,6 @@ pnpm run dev      # 終端機 2：前端 Web 介面 (:3000)
 pnpm run test
 ```
 
-> **🔐 維護者 Android 正式簽章設定**：若要讓 GitHub Actions 產出可覆蓋升級的正式簽章 APK，請於 Repository Settings → Secrets and variables → Actions 設定 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASS`、`ANDROID_KEY_ALIAS` 與 `ANDROID_KEY_PASS`。未設定時 CI 會自動以 debug 金鑰建置。
-
 ### 離線模擬測試模式（不消耗 iAI 額度）
 
 ```bash

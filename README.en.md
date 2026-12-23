@@ -133,8 +133,6 @@ pnpm run dev      # Terminal 2: Frontend Web UI (:3000)
 pnpm run test
 ```
 
-> **🔐 Maintainer Note — Persistent Android Signing**: To produce release-signed APKs that support in-place upgrades on Android, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASS` under Repository Settings → Secrets and variables → Actions. If unset, CI safely falls back to debug signing.
-
 ### Offline Mock Mode (Zero iAI Quota Consumed)
 
 ```bash

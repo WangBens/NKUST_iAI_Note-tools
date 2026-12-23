@@ -121,6 +121,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       - name: Download All Platform Artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -134,6 +137,26 @@ jobs:
           cat dist-release/SHA256SUMS.txt
           ls -lh dist-release/
 
+      - name: Build release notes from CHANGELOG
+        run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
+          VER="${TAG#v}"
+          awk -v ver="$VER" '/^## /{if(found) exit; if($0 ~ ver) found=1; next} found' CHANGELOG.md > /tmp/changelog-section.md || true
+          {
+            echo "## 知音筆記｜NKUST iAI Note Tools 跨平台桌面與 Android 版 APP"
+            echo ""
+            echo "### ✨ 本版更新（$TAG）"
+            if [ -s /tmp/changelog-section.md ]; then cat /tmp/changelog-section.md; else echo "（本版未提供 CHANGELOG 說明）"; fi
+            echo ""
+            echo "### 📦 跨平台安裝包下載"
+            echo "- **Windows (x64)**：下載 Setup.exe（標準安裝版）或 .zip（免安裝綠色版）"
+            echo "- **macOS (Apple Silicon arm64)**：下載 arm64.dmg 或 arm64-mac.zip"
+            echo "- **Linux (x64)**：下載 .AppImage（通用免安裝）或 .deb"
+            echo "- **Android 手機**：下載 NKUST-iAI-Note-Tools-x.x.x-android.apk 直接安裝"
+            echo "- **完整性校驗**：隨附 SHA256SUMS.txt，桌面版自動更新器會比對 SHA-256。"
+          } > /tmp/release-notes.md
+          cat /tmp/release-notes.md
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
@@ -142,17 +165,8 @@ jobs:
           draft: false
           prerelease: false
           generate_release_notes: true
-          body: |
-            ## 知音筆記｜NKUST iAI Note Tools 跨平台桌面與 Android 版 APP
+          body_path: /tmp/release-notes.md
 
-            > **專案初衷**：如果老師上課允許錄音，學生就可以利用錄音串接學校提供的 AI 模型（高科 iAI `Asr` 與 `Nkust` / `Furen` 系列），整理成一份屬於自己的學習重點。
-
-            ### 📦 跨平台安裝包下載
-            - **Windows (x64)**：下載 `Setup.exe`（標準安裝版）或 `.zip`（免安裝綠色版，解壓縮即可執行）
-            - **macOS (Apple Silicon `arm64`)**：下載 `arm64.dmg` 或 `arm64-mac.zip`
-            - **Linux (x64)**：下載 `.AppImage`（通用免安裝）或 `.deb`（Ubuntu / Debian 安裝包）
-            - **Android 手機**：下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk` 直接安裝使用（支援手機選取錄音檔與直接下載 `.md` 筆記至「下載」資料夾）
-            - **完整性校驗**：本版隨附 `SHA256SUMS.txt`，桌面版自動更新器於執行安裝檔前會自動比對 SHA-256 雜湊值。
           files: dist-release/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

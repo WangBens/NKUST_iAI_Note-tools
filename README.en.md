@@ -81,11 +81,13 @@ flowchart LR
 
 ## 📜 Changelog & Version Control
 
-This project uses **Semantic Versioning (`vMAJOR.MINOR.PATCH`)**. Pushing a release Git Tag (`v*`) automatically triggers GitHub Actions (`.github/workflows/release-desktop.yml`) to run all **119 automated tests** and build native desktop packages for **Windows, macOS, and Linux**, publishing them directly to [GitHub Releases](https://github.com/WangBens/NKUST_iAI_Note-tools/releases).
+This project uses **Semantic Versioning (`vMAJOR.MINOR.PATCH`)**. Pushing a release Git Tag (`v*`) automatically triggers GitHub Actions (`.github/workflows/release-desktop.yml`) to run all **121 automated tests** and build native packages for **Windows, macOS (Apple Silicon `arm64`), Linux, and Android** along with `SHA256SUMS.txt`, publishing them directly to [GitHub Releases](https://github.com/WangBens/NKUST_iAI_Note-tools/releases).
 
 | Version | Release Date | Highlights & Version Controls |
 | --- | --- | --- |
-| **`v1.3.0`** | 2026-11-24 | • **Android Mobile APK Support**: GitHub Releases now also builds and publishes `android.apk` with native file picker and direct Markdown export to the Android Downloads folder.<br>• **"Check for Updates" Button & Confirmation Modal**: Added an always-available top-left "Check for Updates" button (plus automatic background checks) that opens a release-notes modal and starts updating only after user confirmation.<br>• **UI Polish & LaTeX Recovery Fix**: Added the open-source GitHub link to the main screen, hid the right-side scrollbar, isolated `<system_rules>` from `<lecture_transcript>`, and ensured malformed LaTeX never pauses export (120 automated tests passing). |
+| **`v1.3.2`** | 2026-12-23 | • **Persistent Android Release Signing via GitHub Secrets**: Removed hardcoded keystore passwords from `build.gradle` and the CI workflow; release APKs are now signed using GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, etc.) so Android users can upgrade in place without uninstalling, with a safe debug-signing fallback when Secrets are unset.<br>• **Short-Audio Conciseness Rule & Output Positioning**: Added an anti-over-expansion rule for short recordings in `lib/direct-study.ts` and clarified the Step 3 card copy to explain the "Structured Study Handout" output style.<br>• **Estimated Progress Duration & Result Table of Contents**: Step 5 now displays an estimated duration hint (`模型整理中（約需 1–4 分鐘）`) during LLM summarization so users know it is not frozen; Step 6 adds a clickable **Table of Contents** anchor bar at the top of long notes.<br>• **Bilingual Documentation Alignment**: Corrected macOS download docs to Apple Silicon (`arm64`) only, added `v1.3.1` to the changelog, and unified all test count references to **121 tests**. |
+| **`v1.3.1`** | 2026-12-22 | • **Auto-Updater SHA-256 Integrity Verification**: Desktop updater now verifies the downloaded installer against the GitHub Releases asset SHA-256 digest (and publishes `SHA256SUMS.txt`), deleting the file and aborting execution on mismatch.<br>• **Android WebView Hardening & Domain Allowlist**: Disabled `setAllowFileAccess` and `setAllowContentAccess`, and restricted the JS download bridge to `studynotes.wangbens.com` only.<br>• **UX & Codebase Maintenance**: Unified the 100 MB file-size limit constant, removed 8 unused template dependencies (shrinking installers by 5–9 MB), extracted UI components, and pinned GitHub Actions to commit SHAs (**121 automated tests passing**). |
+| **`v1.3.0`** | 2026-11-24 | • **Android Mobile APK Support**: GitHub Releases builds Windows (`exe`/`zip`), macOS (`arm64.dmg`/`arm64-mac.zip`), Linux (`AppImage`/`deb`), and `android.apk` with native file picker and direct Markdown export to Android Downloads.<br>• **"Check for Updates" Button & Confirmation Modal**: Added an always-available top-left "Check for Updates" button (plus automatic background checks) that opens a release-notes modal and starts updating only after user confirmation.<br>• **UI Polish & LaTeX Recovery Fix**: Added the open-source GitHub link to the main screen, hid the right-side scrollbar, isolated `<system_rules>` from `<lecture_transcript>`, and ensured malformed LaTeX never pauses export. |
 | **`v1.2.0`** | 2026-11-24 | • **Desktop Auto-Check & Top-Left One-Click Auto-Update**: Added `electron/preload.cjs` and `electron/updater-utils.mjs` so the desktop app automatically checks GitHub Releases on launch; when a newer version is available, a top-left update button appears, streams download progress, and launches the OS-specific installer automatically (web UI stays unchanged).<br>• **Auto-Updater Unit Tests**: Expanded automated test coverage to **119 tests**. |
 | **`v1.1.0`** | 2026-11-23 | • **Single-Shot Whole-Transcript Direct Markdown (`lib/direct-study.ts`)**: Processes up to 60,000 characters in 1 single call to generate one cohesive 5-part Markdown handout directly—eliminating fragmented stitching and JSON-escaping corruption while cutting latency and token usage dramatically.<br>• **Dual-Layer Thinking Mode Disabled**: Enforces `enable_thinking: false` (verified `reasoning_tokens = 0`) and `temperature: 0.1` across frontend and bridge.<br>• **Universal Programmatic Anti-Hallucination Engine (`enforceSourceGrounding`)**: Cross-checks spoken Arabic/Chinese numbers and hex literals against the transcript to block unsourced specs, external architectures, hypothetical entities, and token degeneration.<br>• **Live 6-Domain & 6-Model Benchmark**: Confirmed `Furen-std` as the top all-around model, raised single-file limit to **100 MB**, and expanded automated test coverage to **117 tests**. |
 | **`v1.0.2`** | 2026-11-21 | • **Updated Official Models & Pricing**: Added `Nkust` and `Furen-coder`, and synced underlying model mappings for `Asr` (`whisper`), `Furen-std` (`nemotron-3-super-120b`), and `Furen-max` (`nvidia-nemotron-3-ultra-550b-a55b`).<br>• **Official 3-Platform Desktop App Releases**: Fixed Linux `.deb` maintainer metadata and published Windows, macOS, and Linux installers simultaneously to GitHub Releases.<br>• **Dedicated Bilingual Docs**: Provided synchronized Traditional Chinese (`README.md`) and English (`README.en.md`) documentation. |
@@ -102,10 +104,10 @@ This project uses **Semantic Versioning (`vMAJOR.MINOR.PATCH`)**. Pushing a rele
 
 Visit [**GitHub Releases**](https://github.com/WangBens/NKUST_iAI_Note-tools/releases) and download the latest package for your operating system:
 
-- **Windows (64-bit)**: `NKUST iAI Note Tools Setup x.x.x.exe` (Standard Installer) or `NKUST iAI Note Tools-x.x.x-win.zip` (Portable)
-- **macOS (Apple Silicon `arm64` / Intel `x64`)**: `NKUST iAI Note Tools-x.x.x-arm64.dmg` / `x64.dmg` (or `.zip`)
-- **Linux (Ubuntu / Debian / Universal)**: `NKUST iAI Note Tools-x.x.x.AppImage` (Portable executable) or `.deb` (Debian / Ubuntu package)
-- **Android Mobile**: `NKUST-iAI-Note-Tools-x.x.x-android.apk` (Direct APK installer)
+- **Windows (64-bit)**: `NKUST.iAI.Note.Tools.Setup.x.x.x.exe` (Standard Installer) or `NKUST.iAI.Note.Tools-x.x.x-win.zip` (Portable)
+- **macOS (Apple Silicon `arm64`)**: `NKUST.iAI.Note.Tools-x.x.x-arm64.dmg` or `NKUST.iAI.Note.Tools-x.x.x-arm64-mac.zip` (Intel Mac users can use the web app or build from source)
+- **Linux (Ubuntu / Debian / Universal)**: `NKUST.iAI.Note.Tools-x.x.x.AppImage` (Portable executable) or `nkust-iai-note-tools_x.x.x_amd64.deb` (Debian / Ubuntu package)
+- **Android Mobile**: `NKUST-iAI-Note-Tools-x.x.x-android.apk` (Direct APK installer; `SHA256SUMS.txt` included for verification)
 
 > **💡 First-Launch Tip**: When you launch the installed app for the first time, a dialog will ask **"Create a shortcut on your Desktop?"**—select **"Yes"** to place it on your Desktop, or **"No"** to place it in your installation folder.
 
@@ -127,9 +129,11 @@ pnpm run electron:dev
 pnpm run bridge   # Terminal 1: Audio & LLM Bridge (:4175)
 pnpm run dev      # Terminal 2: Frontend Web UI (:3000)
 
-# 4. Run all 111 automated tests (offline mock server, zero API quota used)
+# 4. Run all 121 automated tests (offline mock server, zero API quota used)
 pnpm run test
 ```
+
+> **🔐 Maintainer Note — Persistent Android Signing**: To produce release-signed APKs that support in-place upgrades on Android, configure `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASS` under Repository Settings → Secrets and variables → Actions. If unset, CI safely falls back to debug signing.
 
 ### Offline Mock Mode (Zero iAI Quota Consumed)
 

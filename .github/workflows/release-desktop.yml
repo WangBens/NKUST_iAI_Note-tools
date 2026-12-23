@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to publish (e.g., v1.3.0)"
+        description: "Release tag to publish (e.g., v1.3.2)"
         required: true
-        default: "v1.3.0"
+        default: "v1.3.2"
 
 permissions:
   contents: read
@@ -86,21 +86,27 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Generate Android Release Keystore & Build APK
+      - name: Build Signed Android APK
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
           TAG="${{ inputs.tag_name || github.ref_name }}"
           VER="${TAG#v}"
-          keytool -genkeypair -v \
-            -keystore /tmp/nkust-release.jks \
-            -storepass nkustiai2026 \
-            -keypass nkustiai2026 \
-            -alias nkustiai \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=NKUST iAI Note Tools, OU=OpenSource, O=WangBens, L=Kaohsiung, ST=Taiwan, C=TW"
-          ANDROID_KEYSTORE_PATH=/tmp/nkust-release.jks gradle -PAPP_VERSION="$VER" assembleRelease
           mkdir -p out-apk
-          cp app/build/outputs/apk/release/app-release.apk "out-apk/NKUST-iAI-Note-Tools-${VER}-android.apk"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASS" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASS" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/nkust-release.jks
+            ANDROID_KEYSTORE_PATH=/tmp/nkust-release.jks gradle -PAPP_VERSION="$VER" assembleRelease
+            rm -f /tmp/nkust-release.jks
+            cp app/build/outputs/apk/release/app-release.apk "out-apk/NKUST-iAI-Note-Tools-${VER}-android.apk"
+          else
+            echo "::warning::ANDROID_KEYSTORE_* Secrets are not configured; building with debug signing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASS in GitHub Secrets for persistent release upgrades."
+            gradle -PAPP_VERSION="$VER" assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "out-apk/NKUST-iAI-Note-Tools-${VER}-android.apk"
+          fi
           ls -lh out-apk/
 
       - name: Upload Android APK Artifact
@@ -143,7 +149,7 @@ jobs:
 
             ### 📦 跨平台安裝包下載
             - **Windows (x64)**：下載 `Setup.exe`（標準安裝版）或 `.zip`（免安裝綠色版，解壓縮即可執行）
-            - **macOS (Apple Silicon `arm64` / Intel `x64`)**：下載 `.dmg` 或 `.zip`
+            - **macOS (Apple Silicon `arm64`)**：下載 `arm64.dmg` 或 `arm64-mac.zip`
             - **Linux (x64)**：下載 `.AppImage`（通用免安裝）或 `.deb`（Ubuntu / Debian 安裝包）
             - **Android 手機**：下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk` 直接安裝使用（支援手機選取錄音檔與直接下載 `.md` 筆記至「下載」資料夾）
             - **完整性校驗**：本版隨附 `SHA256SUMS.txt`，桌面版自動更新器於執行安裝檔前會自動比對 SHA-256 雜湊值。

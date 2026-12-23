@@ -941,7 +941,7 @@ export default function Home() {
                   ? `${model} 正在一次整理整份逐字稿重點（已關閉思考模式）`
                   : `${model} 正在整理第 ${current}/${total} 大段重點（已關閉思考模式）`,
             detail:
-              '已關閉思考模式，直接以完整逐字稿為唯一資料來源產出結構化講義，並由程式自動過濾無來源腦補。',
+              '已關閉思考模式，模型正在整理完整講義，通常約需 1～4 分鐘（視錄音長度與 iAI 尖峰負載而定），請勿關閉此分頁。',
           });
         },
       },
@@ -1556,8 +1556,8 @@ export default function Home() {
               <p className="step-kicker">步驟 3 / 6</p>
               <h2>這次想得到什麼？</h2>
               <p className="step-lead">
-                Asr 產生初稿後，逐字稿與學習重點都會使用你選擇的高科 iAI 語言模型
-                模型校正錯字。
+                Asr 產生初稿後，逐字稿與學習重點都會使用你選擇的高科 iAI
+                語言模型校正錯字。
               </p>
               <RadioGroup
                 className="output-options"
@@ -1587,8 +1587,10 @@ export default function Home() {
                     <WandSparkles />
                   </span>
                   <span>
-                    <strong>整理成學習重點</strong>
-                    <small>先校正逐字稿，再完整、詳細整理所有重點。</small>
+                    <strong>整理成學習重點講義</strong>
+                    <small>
+                      整理為五段式學習講義（導覽、術語表、重點條列、總整理與考前自檢；嚴守錄音內容，短錄音精簡呈現）。
+                    </small>
                   </span>
                   <Check className="choice-check" />
                 </label>
@@ -1764,7 +1766,13 @@ export default function Home() {
               <div className="progress-block">
                 <div className="progress-meta">
                   <span>{Math.min(100, progress)}%</span>
-                  <span>已等待 {formatDuration(elapsedSeconds)}</span>
+                  <span>
+                    {['summarizing', 'reviewing', 'merging', 'waiting'].includes(
+                      phase,
+                    )
+                      ? `模型整理中（約需 1–4 分鐘）· 已等待 ${formatDuration(elapsedSeconds)}`
+                      : `已等待 ${formatDuration(elapsedSeconds)}`}
+                  </span>
                 </div>
                 <div className="lively-progress">
                   <span style={{ width: `${Math.min(100, progress)}%` }}>

@@ -85,7 +85,6 @@ jobs:
             mingw-w64-x86_64-binutils
             mingw-w64-x86_64-lame
             mingw-w64-x86_64-nasm
-            mingw-w64-x86_64-yasm
             mingw-w64-x86_64-pkgconf
             make
             diffutils

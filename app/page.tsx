@@ -33,6 +33,7 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 import { DesktopUpdateButton } from '@/components/desktop-update-button';
+import { resolveBridgeBaseUrl } from '@/lib/desktop-bridge';
 import {
   MODELS,
   STEP_LABELS,
@@ -186,6 +187,7 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [isTestMode, setIsTestMode] = useState(false);
   const [bridgeState, setBridgeState] = useState<BridgeState>('checking');
+  const bridgeBaseRef = useRef<string>(LOCAL_AUDIO_BRIDGE);
   const [wakeLockState, setWakeLockState] = useState<WakeLockState>('idle');
   const [saveLocally, setSaveLocally] = useState(false);
   const [savedJob, setSavedJob] = useState<StudyCheckpoint | null>(null);
@@ -273,10 +275,14 @@ export default function Home() {
         setBridgeState('ready');
         return;
       }
-      void fetch(`${LOCAL_AUDIO_BRIDGE}/health`, {
-        cache: 'no-store',
-        signal: controller.signal,
-      })
+      void resolveBridgeBaseUrl()
+        .then((base) => {
+          bridgeBaseRef.current = base;
+          return fetch(`${base}/health`, {
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+        })
         .then((response) => {
           if (!response.ok) throw new Error('bridge unavailable');
           setBridgeState('ready');
@@ -542,7 +548,7 @@ export default function Home() {
         activeXhrRef.current = xhr;
         const audioEndpoint = isTestMode
           ? `${runtimeApiBase()}/audio/transcriptions`
-          : `${LOCAL_AUDIO_BRIDGE}/v1/audio/transcriptions`;
+          : `${bridgeBaseRef.current}/v1/audio/transcriptions`;
         let consumedLength = 0;
         let partialLine = '';
         let streamedResult = '';
@@ -710,8 +716,10 @@ export default function Home() {
             retryAfter: direct.headers.get('Retry-After'),
           };
         } else {
+          const bridgeBase = await resolveBridgeBaseUrl();
+          bridgeBaseRef.current = bridgeBase;
           const streamed = await fetch(
-            `${LOCAL_AUDIO_BRIDGE}/v1/chat/completions`,
+            `${bridgeBase}/v1/chat/completions`,
             {
               method: 'POST',
               headers: {

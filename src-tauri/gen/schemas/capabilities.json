@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default desktop capabilities for NKUST iAI Note Tools","local":true,"windows":["main"],"permissions":["core:default","dialog:default","updater:default","shell:allow-open",{"identifier":"shell:allow-execute","allow":[{"args":true,"name":"binaries/ffmpeg","sidecar":true}]}]}}

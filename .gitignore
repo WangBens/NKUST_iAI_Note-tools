@@ -33,7 +33,10 @@ yarn-error.log*
 .vercel
 next-env.d.ts
 /dist/
+/dist-desktop/
 /release/
+/src-tauri/target/
+/src-tauri/binaries/ffmpeg*
 /.wrangler/
 *.tsbuildinfo
 /outputs/

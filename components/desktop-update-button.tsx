@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Download, LoaderCircle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { getDesktopUpdaterBridge } from '@/lib/desktop-bridge';
 
 export type DesktopUpdaterState = {
   status:
@@ -34,9 +35,7 @@ export type DesktopUpdaterBridge = {
 };
 
 function getDesktopUpdater(): DesktopUpdaterBridge | undefined {
-  if (typeof window === 'undefined') return undefined;
-  return (window as unknown as { desktopUpdater?: DesktopUpdaterBridge })
-    .desktopUpdater;
+  return getDesktopUpdaterBridge();
 }
 
 export function DesktopUpdateButton() {

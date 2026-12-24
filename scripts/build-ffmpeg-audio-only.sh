@@ -32,6 +32,7 @@ if [[ -f "$OUT_BIN" && "${FORCE_REBUILD:-0}" != "1" ]]; then
   exit 0
 fi
 
+REPO_ROOT="$(pwd)"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
@@ -42,10 +43,19 @@ SRC_DIR="${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}"
 
 EXTRA_CFLAGS="-Os"
 EXTRA_LDFLAGS=""
+EXTRA_LIBS=""
+TARGET_OS_FLAGS=()
 
 if [[ "$TARGET_TRIPLE" == *windows* ]]; then
-  # MSYS2 MinGW64 static link (zero external DLL dependencies)
-  EXTRA_LDFLAGS="-static -static-libgcc -static-libstdc++"
+  # MSYS2 MinGW64 static link (zero external MSYS2/MinGW DLL dependencies)
+  PREFIX="${MINGW_PREFIX:-/mingw64}"
+  export PATH="${PREFIX}/bin:${PATH}"
+  export PKG_CONFIG_PATH="${PREFIX}/lib/pkgconfig"
+  echo "MSYS2 environment: PREFIX=${PREFIX}, gcc=$(command -v gcc), lame.h=$(ls -la "${PREFIX}/include/lame/lame.h" 2>&1 || true), libmp3lame.a=$(ls -la "${PREFIX}/lib/libmp3lame.a" 2>&1 || true)"
+  EXTRA_CFLAGS="${EXTRA_CFLAGS} -I${PREFIX}/include"
+  EXTRA_LDFLAGS="-L${PREFIX}/lib -static -static-libgcc -static-libstdc++"
+  EXTRA_LIBS="-lm"
+  TARGET_OS_FLAGS=(--target-os=mingw32 --arch=x86_64 --pkg-config-flags="--static")
 elif [[ "$TARGET_TRIPLE" == *apple-darwin* ]]; then
   BREW_PREFIX="$(brew --prefix lame 2>/dev/null || echo /opt/homebrew/opt/lame)"
   EXTRA_CFLAGS="${EXTRA_CFLAGS} -I${BREW_PREFIX}/include"
@@ -55,8 +65,9 @@ elif [[ "$TARGET_TRIPLE" == *linux* ]]; then
 fi
 
 cd "$SRC_DIR"
-./configure \
+if ! ./configure \
   --prefix="${WORK_DIR}/install" \
+  "${TARGET_OS_FLAGS[@]}" \
   --disable-everything \
   --disable-network \
   --disable-autodetect \
@@ -78,15 +89,30 @@ cd "$SRC_DIR"
   --enable-filter=aresample \
   --enable-libmp3lame \
   --extra-cflags="${EXTRA_CFLAGS}" \
-  --extra-ldflags="${EXTRA_LDFLAGS}"
+  --extra-ldflags="${EXTRA_LDFLAGS}" \
+  --extra-libs="${EXTRA_LIBS}"; then
+  echo "=== FFmpeg configure failed; tail of ffbuild/config.log ==="
+  tail -n 60 ffbuild/config.log || true
+  exit 1
+fi
 
 JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 make -j"${JOBS}" ffmpeg"${EXT}"
 
 strip "ffmpeg${EXT}" || true
-cp "ffmpeg${EXT}" "${OLDPWD}/${OUT_BIN}"
-chmod +x "${OLDPWD}/${OUT_BIN}" || true
+
+if [[ "$TARGET_TRIPLE" == *windows* ]] && command -v ldd >/dev/null 2>&1; then
+  echo "=== Checking Windows ffmpeg.exe DLL dependencies ==="
+  ldd "ffmpeg${EXT}"
+  if ldd "ffmpeg${EXT}" | grep -iE "mingw|msys|libmp3lame|libgcc|libwinpthread" >/dev/null; then
+    echo "ERROR: ffmpeg.exe still depends on non-system MSYS2/MinGW DLLs!"
+    exit 1
+  fi
+fi
+
+cp "ffmpeg${EXT}" "${REPO_ROOT}/${OUT_BIN}"
+chmod +x "${REPO_ROOT}/${OUT_BIN}" || true
 
 echo "Built audio-only FFmpeg successfully:"
-ls -lh "${OLDPWD}/${OUT_BIN}"
-"${OLDPWD}/${OUT_BIN}" -version | head -n 2
+ls -lh "${REPO_ROOT}/${OUT_BIN}"
+"${REPO_ROOT}/${OUT_BIN}" -version | head -n 2

@@ -79,13 +79,16 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
-          update: false
+          update: true
           install: >-
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
             mingw-w64-x86_64-lame
             mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-yasm
             mingw-w64-x86_64-pkgconf
             make
+            diffutils
 
       - name: Cache Audio-Only FFmpeg Sidecar
         id: cache-ffmpeg

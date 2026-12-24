@@ -60,7 +60,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkyRjVDNDlBMzdFRjgzN0MKUldSOGcrODNtc1Qxa29zVkxqczdoOVRubklGTU1QNEpZNFF4MjN3Y0ZKK1BxMU1LUThzWUxKUC8K",
       "endpoints": [
         "https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest/download/latest.json"
       ],

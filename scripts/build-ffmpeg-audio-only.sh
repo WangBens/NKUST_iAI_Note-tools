@@ -54,7 +54,7 @@ if [[ "$TARGET_TRIPLE" == *windows* ]]; then
   echo "MSYS2 environment: PREFIX=${PREFIX}, gcc=$(command -v gcc), lame.h=$(ls -la "${PREFIX}/include/lame/lame.h" 2>&1 || true), libmp3lame.a=$(ls -la "${PREFIX}/lib/libmp3lame.a" 2>&1 || true)"
   EXTRA_CFLAGS="${EXTRA_CFLAGS} -I${PREFIX}/include"
   EXTRA_LDFLAGS="-L${PREFIX}/lib -static -static-libgcc -static-libstdc++"
-  EXTRA_LIBS="-lmpg123 -lm"
+  EXTRA_LIBS="-lmpg123 -lshlwapi -lm"
   TARGET_OS_FLAGS=(--target-os=mingw32 --arch=x86_64 --pkg-config-flags="--static")
 elif [[ "$TARGET_TRIPLE" == *apple-darwin* ]]; then
   BREW_PREFIX="$(brew --prefix lame 2>/dev/null || echo /opt/homebrew/opt/lame)"

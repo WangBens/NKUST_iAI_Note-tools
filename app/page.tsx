@@ -34,6 +34,10 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 import { DesktopUpdateButton } from '@/components/desktop-update-button';
 import {
+  resolveBridgeBaseUrl,
+  resolveIaiApiBaseUrl,
+} from '@/lib/desktop-bridge';
+import {
   MODELS,
   STEP_LABELS,
   StepBack,
@@ -186,6 +190,7 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [isTestMode, setIsTestMode] = useState(false);
   const [bridgeState, setBridgeState] = useState<BridgeState>('checking');
+  const bridgeBaseRef = useRef<string>(LOCAL_AUDIO_BRIDGE);
   const [wakeLockState, setWakeLockState] = useState<WakeLockState>('idle');
   const [saveLocally, setSaveLocally] = useState(false);
   const [savedJob, setSavedJob] = useState<StudyCheckpoint | null>(null);
@@ -273,10 +278,14 @@ export default function Home() {
         setBridgeState('ready');
         return;
       }
-      void fetch(`${LOCAL_AUDIO_BRIDGE}/health`, {
-        cache: 'no-store',
-        signal: controller.signal,
-      })
+      void resolveBridgeBaseUrl()
+        .then((base) => {
+          bridgeBaseRef.current = base;
+          return fetch(`${base}/health`, {
+            cache: 'no-store',
+            signal: controller.signal,
+          });
+        })
         .then((response) => {
           if (!response.ok) throw new Error('bridge unavailable');
           setBridgeState('ready');
@@ -464,14 +473,29 @@ export default function Home() {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 20_000);
     try {
-      const response = await fetch(`${runtimeApiBase()}/models`, {
+      const apiBase = isTestMode
+        ? runtimeApiBase()
+        : await resolveIaiApiBaseUrl();
+      const response = await fetch(`${apiBase}/models`, {
         headers: { Authorization: `Bearer ${apiKey.trim()}` },
         signal: controller.signal,
       });
       const raw = await response.text();
       if (!response.ok)
         throw new Error(extractErrorMessage(raw, `HTTP ${response.status}`));
-      const payload: unknown = raw ? JSON.parse(raw) : [];
+      let payload: unknown = [];
+      if (raw) {
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          throw new Error(
+            extractErrorMessage(
+              raw,
+              '高科 iAI 驗證回應不是有效的 JSON，請確認本機服務或網路連線狀態。',
+            ),
+          );
+        }
+      }
       const payloadData =
         payload && typeof payload === 'object'
           ? (payload as { data?: unknown }).data
@@ -542,7 +566,7 @@ export default function Home() {
         activeXhrRef.current = xhr;
         const audioEndpoint = isTestMode
           ? `${runtimeApiBase()}/audio/transcriptions`
-          : `${LOCAL_AUDIO_BRIDGE}/v1/audio/transcriptions`;
+          : `${bridgeBaseRef.current}/v1/audio/transcriptions`;
         let consumedLength = 0;
         let partialLine = '';
         let streamedResult = '';
@@ -710,8 +734,10 @@ export default function Home() {
             retryAfter: direct.headers.get('Retry-After'),
           };
         } else {
+          const bridgeBase = await resolveBridgeBaseUrl();
+          bridgeBaseRef.current = bridgeBase;
           const streamed = await fetch(
-            `${LOCAL_AUDIO_BRIDGE}/v1/chat/completions`,
+            `${bridgeBase}/v1/chat/completions`,
             {
               method: 'POST',
               headers: {

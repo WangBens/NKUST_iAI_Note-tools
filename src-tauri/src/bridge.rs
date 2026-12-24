@@ -55,6 +55,7 @@ enum ChatJobEntry {
 
 #[derive(Clone)]
 pub struct BridgeConfig {
+    pub models_url: String,
     pub asr_url: String,
     pub chat_url: String,
     pub heartbeat_ms: u64,
@@ -64,6 +65,9 @@ pub struct BridgeConfig {
 impl Default for BridgeConfig {
     fn default() -> Self {
         Self {
+            models_url: std::env::var("IAI_MODELS_URL").unwrap_or_else(|_| {
+                "https://www.iai.nkust.edu.tw/aihub/v1/models".to_string()
+            }),
             asr_url: std::env::var("IAI_ASR_URL").unwrap_or_else(|_| {
                 "https://www.iai.nkust.edu.tw/aihub/v1/audio/transcriptions".to_string()
             }),
@@ -189,6 +193,72 @@ async fn handle_health(State(state): State<AppState>, headers: HeaderMap) -> Res
             "runtime": "tauri-rust",
         }),
     )
+}
+
+async fn handle_models(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let origin = extract_origin(&headers);
+    if !is_allowed_origin(&origin) {
+        return json_with_cors(
+            StatusCode::FORBIDDEN,
+            &origin,
+            json!({ "error": { "message": "只允許應用程式本身呼叫模型驗證介面。" } }),
+        );
+    }
+    let Some(authorization) = extract_bearer(&headers) else {
+        return json_with_cors(
+            StatusCode::UNAUTHORIZED,
+            &origin,
+            json!({ "error": { "message": "缺少 API Key。" } }),
+        );
+    };
+
+    let resp = match state
+        .http
+        .get(&state.config.models_url)
+        .header(AUTHORIZATION, &authorization)
+        .header("accept", "application/json")
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return json_with_cors(
+                StatusCode::BAD_GATEWAY,
+                &origin,
+                json!({ "error": { "message": format!("連線高科 iAI 失敗：{e}") } }),
+            );
+        }
+    };
+
+    let status = resp.status();
+    let raw = match resp.text().await {
+        Ok(t) => t,
+        Err(e) => {
+            return json_with_cors(
+                StatusCode::BAD_GATEWAY,
+                &origin,
+                json!({ "error": { "message": format!("讀取高科 iAI 回應失敗：{e}") } }),
+            );
+        }
+    };
+
+    if !status.is_success() {
+        let msg = format_error_message(&raw, &format!("高科 iAI 驗證失敗（HTTP {}）", status.as_u16()));
+        return json_with_cors(status, &origin, json!({ "error": { "message": msg } }));
+    }
+
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(parsed) => json_with_cors(StatusCode::OK, &origin, parsed),
+        Err(_) => {
+            let msg = format_error_message(&raw, "高科 iAI 回傳非 JSON 格式回應，請確認服務狀態後再試。");
+            json_with_cors(
+                StatusCode::BAD_GATEWAY,
+                &origin,
+                json!({ "error": { "message": msg } }),
+            )
+        }
+    }
 }
 
 fn prune_chat_jobs(jobs: &mut HashMap<String, ChatJobEntry>) {
@@ -865,6 +935,7 @@ pub fn build_router(config: BridgeConfig) -> Router {
 
     Router::new()
         .route("/health", get(handle_health).options(handle_options))
+        .route("/v1/models", get(handle_models).options(handle_options))
         .route(
             "/v1/audio/transcriptions",
             post(handle_transcription).options(handle_options),
@@ -1114,5 +1185,86 @@ mod tests {
         assert!(body.contains("今天介紹電路學與阻抗匹配。"));
         assert!(!body.contains("電路學電路學電路學"));
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn models_endpoint_proxies_json_and_converts_upstream_html_to_json_error() {
+        let mock_upstream = Router::new()
+            .route(
+                "/ok/models",
+                get(|| async {
+                    Json(json!({ "data": [{ "id": "Asr" }, { "id": "Furen-std" }] }))
+                }),
+            )
+            .route(
+                "/html/models",
+                get(|| async {
+                    (
+                        StatusCode::OK,
+                        [(CONTENT_TYPE, "text/html")],
+                        "<!doctype html><html><body>502 Bad Gateway</body></html>",
+                    )
+                }),
+            );
+
+        let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_port = mock_listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let _ = axum::serve(mock_listener, mock_upstream).await;
+        });
+
+        let ok_bridge = start_embedded_bridge(BridgeConfig {
+            models_url: format!("http://127.0.0.1:{mock_port}/ok/models"),
+            ..BridgeConfig::default()
+        })
+        .await
+        .unwrap();
+
+        let client = reqwest::Client::new();
+        // Missing auth -> 401 JSON
+        let unauth = client
+            .get(format!("{ok_bridge}/v1/models"))
+            .header(ORIGIN, "http://tauri.localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Valid auth -> 200 JSON with CORS
+        let ok_resp = client
+            .get(format!("{ok_bridge}/v1/models"))
+            .header(ORIGIN, "http://tauri.localhost")
+            .header(AUTHORIZATION, "Bearer sk-valid")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok_resp.status(), StatusCode::OK);
+        assert_eq!(
+            ok_resp.headers().get("access-control-allow-origin").unwrap(),
+            "http://tauri.localhost"
+        );
+        let ok_json: Value = ok_resp.json().await.unwrap();
+        assert_eq!(ok_json["data"][0]["id"], "Asr");
+
+        // Upstream HTML -> 502 safe JSON error (never raw HTML)
+        let html_bridge = start_embedded_bridge(BridgeConfig {
+            models_url: format!("http://127.0.0.1:{mock_port}/html/models"),
+            ..BridgeConfig::default()
+        })
+        .await
+        .unwrap();
+        let html_resp = client
+            .get(format!("{html_bridge}/v1/models"))
+            .header(ORIGIN, "http://tauri.localhost")
+            .header(AUTHORIZATION, "Bearer sk-valid")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(html_resp.status(), StatusCode::BAD_GATEWAY);
+        let html_json: Value = html_resp.json().await.unwrap();
+        assert!(html_json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("隱藏原始 HTML"));
     }
 }

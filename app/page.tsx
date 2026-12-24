@@ -33,7 +33,10 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 import { DesktopUpdateButton } from '@/components/desktop-update-button';
-import { resolveBridgeBaseUrl } from '@/lib/desktop-bridge';
+import {
+  resolveBridgeBaseUrl,
+  resolveIaiApiBaseUrl,
+} from '@/lib/desktop-bridge';
 import {
   MODELS,
   STEP_LABELS,
@@ -470,14 +473,29 @@ export default function Home() {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 20_000);
     try {
-      const response = await fetch(`${runtimeApiBase()}/models`, {
+      const apiBase = isTestMode
+        ? runtimeApiBase()
+        : await resolveIaiApiBaseUrl();
+      const response = await fetch(`${apiBase}/models`, {
         headers: { Authorization: `Bearer ${apiKey.trim()}` },
         signal: controller.signal,
       });
       const raw = await response.text();
       if (!response.ok)
         throw new Error(extractErrorMessage(raw, `HTTP ${response.status}`));
-      const payload: unknown = raw ? JSON.parse(raw) : [];
+      let payload: unknown = [];
+      if (raw) {
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          throw new Error(
+            extractErrorMessage(
+              raw,
+              '高科 iAI 驗證回應不是有效的 JSON，請確認本機服務或網路連線狀態。',
+            ),
+          );
+        }
+      }
       const payloadData =
         payload && typeof payload === 'object'
           ? (payload as { data?: unknown }).data

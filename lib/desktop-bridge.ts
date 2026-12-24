@@ -6,6 +6,7 @@ import type {
 } from '@/components/desktop-update-button';
 
 const DEFAULT_WEB_BRIDGE = '/api/audio';
+const DEFAULT_WEB_IAI_API = '/api/iai';
 const GITHUB_RELEASES_PAGE_URL =
   'https://github.com/WangBens/NKUST_iAI_Note-tools/releases';
 
@@ -13,10 +14,9 @@ let cachedBridgeUrl: string | null = null;
 let cachedTauriUpdater: DesktopUpdaterBridge | null = null;
 
 export function isTauriDesktop(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    '__TAURI_INTERNALS__' in (window as unknown as Record<string, unknown>)
-  );
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as Record<string, unknown>;
+  return '__TAURI_INTERNALS__' in win || '__TAURI__' in win;
 }
 
 /**
@@ -38,6 +38,20 @@ export async function resolveBridgeBaseUrl(): Promise<string> {
     // Fall back to default if invoked outside Tauri context
   }
   return DEFAULT_WEB_BRIDGE;
+}
+
+/**
+ * Returns the NKUST iAI REST API proxy base URL (used for `/models` verification):
+ * - In Tauri v2 desktop: `http://127.0.0.1:<port>/v1` (embedded Rust bridge).
+ * - On Web / Ubuntu server: `/api/iai` (routed through ubuntu-gateway.mjs).
+ */
+export async function resolveIaiApiBaseUrl(): Promise<string> {
+  if (!isTauriDesktop()) return DEFAULT_WEB_IAI_API;
+  const bridgeBase = await resolveBridgeBaseUrl();
+  if (/^http:\/\/127\.0\.0\.1:\d+$/i.test(bridgeBase)) {
+    return `${bridgeBase}/v1`;
+  }
+  return DEFAULT_WEB_IAI_API;
 }
 
 function createTauriUpdaterBridge(): DesktopUpdaterBridge {

@@ -85,7 +85,8 @@ This project uses **Semantic Versioning (`vMAJOR.MINOR.PATCH`)**. Pushing a rele
 
 | Version | Release Date | Highlights & Version Controls |
 | --- | --- | --- |
-| **`v1.3.2`** | 2026-12-23 | • **Persistent Android Release Signing via GitHub Secrets**: Removed hardcoded keystore passwords from `build.gradle` and the CI workflow; release APKs are now signed using GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, etc.) so Android users can upgrade in place without uninstalling, with a safe debug-signing fallback when Secrets are unset.<br>• **Short-Audio Conciseness Rule & Output Positioning**: Added an anti-over-expansion rule for short recordings in `lib/direct-study.ts` and clarified the Step 3 card copy to explain the "Structured Study Handout" output style.<br>• **Estimated Progress Duration & Result Table of Contents**: Step 5 now displays an estimated duration hint (`模型整理中（約需 1–4 分鐘）`) during LLM summarization so users know it is not frozen; Step 6 adds a clickable **Table of Contents** anchor bar at the top of long notes.<br>• **Bilingual Documentation Alignment**: Corrected macOS download docs to Apple Silicon (`arm64`) only, added `v1.3.1` to the changelog, and unified all test count references to **121 tests**. |
+| **`v1.3.3`** | 2026-12-24 | • **CI Security Hardening**: Passed `RELEASE_TAG` via `env:` instead of direct shell interpolation, anchored `CHANGELOG.md` section extraction (preventing `v1.3.2` from matching `v1.3.20`), and made missing Android signing Secrets fail the release build instead of shipping a debug APK.<br>• **Smaller Desktop Bundles**: Removed unused macOS `x64` targets from `package.json` and moved the `shadcn` CLI from `dependencies` to `devDependencies` to shrink `app.asar`.<br>• **Accurate TOC Anchors & Collapsible Layout**: Switched TOC extraction to Remark AST + normalized heading text matching (preventing anchor drift on formatted headings) and added a max-height scrollable / collapsible toggle for long notes.<br>• **Stronger Short-Audio Guard & Detailed Install Docs**: Tightened short-transcript anti-over-expansion rules and expanded bilingual README installation, prerequisites, and 6-step usage guides. |
+| **`v1.3.2`** | 2026-12-23 | • **Persistent Android Release Signing via GitHub Secrets**: Removed hardcoded keystore passwords from `build.gradle` and the CI workflow; release APKs are now signed using GitHub Secrets (`ANDROID_KEYSTORE_BASE64`, etc.) so Android users can upgrade in place without uninstalling.<br>• **Short-Audio Conciseness Rule & Output Positioning**: Added an anti-over-expansion rule for short recordings in `lib/direct-study.ts` and clarified the Step 3 card copy to explain the "Structured Study Handout" output style.<br>• **Estimated Progress Duration & Result Table of Contents**: Step 5 now displays an estimated duration hint (`模型整理中（約需 1–4 分鐘）`) during LLM summarization so users know it is not frozen; Step 6 adds a clickable **Table of Contents** anchor bar at the top of long notes.<br>• **Bilingual Documentation Alignment**: Corrected macOS download docs to Apple Silicon (`arm64`) only, added `v1.3.1` to the changelog, and unified all test count references to **121 tests**. |
 | **`v1.3.1`** | 2026-12-22 | • **Auto-Updater SHA-256 Integrity Verification**: Desktop updater now verifies the downloaded installer against the GitHub Releases asset SHA-256 digest (and publishes `SHA256SUMS.txt`), deleting the file and aborting execution on mismatch.<br>• **Android WebView Hardening & Domain Allowlist**: Disabled `setAllowFileAccess` and `setAllowContentAccess`, and restricted the JS download bridge to `studynotes.wangbens.com` only.<br>• **UX & Codebase Maintenance**: Unified the 100 MB file-size limit constant, removed 8 unused template dependencies (shrinking installers by 5–9 MB), extracted UI components, and pinned GitHub Actions to commit SHAs (**121 automated tests passing**). |
 | **`v1.3.0`** | 2026-11-24 | • **Android Mobile APK Support**: GitHub Releases builds Windows (`exe`/`zip`), macOS (`arm64.dmg`/`arm64-mac.zip`), Linux (`AppImage`/`deb`), and `android.apk` with native file picker and direct Markdown export to Android Downloads.<br>• **"Check for Updates" Button & Confirmation Modal**: Added an always-available top-left "Check for Updates" button (plus automatic background checks) that opens a release-notes modal and starts updating only after user confirmation.<br>• **UI Polish & LaTeX Recovery Fix**: Added the open-source GitHub link to the main screen, hid the right-side scrollbar, isolated `<system_rules>` from `<lecture_transcript>`, and ensured malformed LaTeX never pauses export. |
 | **`v1.2.0`** | 2026-11-24 | • **Desktop Auto-Check & Top-Left One-Click Auto-Update**: Added `electron/preload.cjs` and `electron/updater-utils.mjs` so the desktop app automatically checks GitHub Releases on launch; when a newer version is available, a top-left update button appears, streams download progress, and launches the OS-specific installer automatically (web UI stays unchanged).<br>• **Auto-Updater Unit Tests**: Expanded automated test coverage to **119 tests**. |
@@ -98,22 +99,71 @@ This project uses **Semantic Versioning (`vMAJOR.MINOR.PATCH`)**. Pushing a rele
 
 ---
 
-## 💻 Download & Installation
+## 💻 Detailed Installation & Usage Guide
 
-### Option 1: Download Cross-Platform Desktop App (Recommended for General Users)
+### Prerequisites: Obtain Your NKUST iAI API Key (Required for All Modes)
 
-Visit [**GitHub Releases**](https://github.com/WangBens/NKUST_iAI_Note-tools/releases) and download the latest package for your operating system:
+1. Sign in to the **NKUST iAI Platform** (`https://www.iai.nkust.edu.tw/`) with your campus account.
+2. Open your API Key management page, create a new key, and copy the `sk-...` **API Key**.
+3. Ensure your account has remaining quota and access to `Asr` (speech recognition) plus at least one LLM (default recommendation: `Furen-std`).
+4. **Privacy Note**: Your API Key is stored only in volatile runtime memory and is never written to databases, cookies, or recovery files; closing the window clears it immediately.
 
-- **Windows (64-bit)**: `NKUST.iAI.Note.Tools.Setup.x.x.x.exe` (Standard Installer) or `NKUST.iAI.Note.Tools-x.x.x-win.zip` (Portable)
-- **macOS (Apple Silicon `arm64`)**: `NKUST.iAI.Note.Tools-x.x.x-arm64.dmg` or `NKUST.iAI.Note.Tools-x.x.x-arm64-mac.zip` (Intel Mac users can use the web app or build from source)
-- **Linux (Ubuntu / Debian / Universal)**: `NKUST.iAI.Note.Tools-x.x.x.AppImage` (Portable executable) or `nkust-iai-note-tools_x.x.x_amd64.deb` (Debian / Ubuntu package)
-- **Android Mobile**: `NKUST-iAI-Note-Tools-x.x.x-android.apk` (Direct APK installer; `SHA256SUMS.txt` included for verification)
+---
 
-> **💡 First-Launch Tip**: When you launch the installed app for the first time, a dialog will ask **"Create a shortcut on your Desktop?"**—select **"Yes"** to place it on your Desktop, or **"No"** to place it in your installation folder.
+### Option 1: Download Cross-Platform Desktop / Android App (Recommended — No Node.js or FFmpeg Required)
 
-### Option 2: Run & Package from Source (Developers)
+Visit [**GitHub Releases**](https://github.com/WangBens/NKUST_iAI_Note-tools/releases) and download the package for your platform (each release includes `SHA256SUMS.txt` for integrity verification):
 
-Requirements: **Node.js `>= 22.13.0`**, `pnpm` (enabled via `corepack enable`)
+- **Windows (64-bit)**
+  - Download `NKUST.iAI.Note.Tools.Setup.x.x.x.exe` (Standard Installer) or `NKUST.iAI.Note.Tools-x.x.x-win.zip` (Portable — extract and launch `NKUST iAI Note Tools.exe`).
+  - If Windows Defender SmartScreen prompts on first launch, click **"More info → Run anyway"**.
+- **macOS (Apple Silicon `arm64`)**
+  - Download `NKUST.iAI.Note.Tools-x.x.x-arm64.dmg` (drag the app into Applications) or `NKUST.iAI.Note.Tools-x.x.x-arm64-mac.zip`.
+  - If Gatekeeper warns about an unidentified developer on first launch, right-click the app and choose **"Open"**, or allow it in **System Settings → Privacy & Security**.
+  - *(Intel Mac users can use the web version directly or run from source via Option 3.)*
+- **Linux (Ubuntu / Debian / Universal 64-bit)**
+  - **AppImage (Portable)**:
+    ```bash
+    chmod +x NKUST.iAI.Note.Tools-x.x.x.AppImage
+    ./NKUST.iAI.Note.Tools-x.x.x.AppImage
+    ```
+  - **Debian / Ubuntu `.deb` Package**:
+    ```bash
+    sudo apt install ./nkust-iai-note-tools_x.x.x_amd64.deb
+    ```
+- **Android Mobile**
+  - Download `NKUST-iAI-Note-Tools-x.x.x-android.apk`, open it on your device, and allow **"Install unknown apps"**. Starting from `v1.3.2`, release APKs use a persistent signing key so future versions can upgrade in place without uninstalling.
+
+> **💡 First-Launch Tip**: On first desktop launch, a dialog asks **"Create a shortcut on your Desktop?"**—select **"Yes"** to place it on your Desktop, or **"No"** to place it in your installation folder. Whenever a new GitHub Release is published, the top-left **"Check for Updates"** button verifies the SHA-256 digest and updates with one click.
+
+---
+
+### Option 2: 6-Step Usage Walkthrough (Desktop, Web & Mobile)
+
+1. **Step 1｜Verify API Key**: Paste your NKUST iAI API Key and click **Verify** to confirm connectivity and load available models.
+2. **Step 2｜Upload Lecture Audio**: Drag & drop or pick an `MP3`, `M4A`, or `WAV` file (up to **100 MB**). You can also load a previously saved recovery file on the home screen at zero token cost.
+3. **Step 3｜Choose Output Mode & AI Model**:
+   - **Structured Study Handout**: Organizes the lecture into clear chapters, bullet points, glossary, formulas, and pre-exam self-check (recommended model: `Furen-std`).
+   - **Transcript Correction Only**: Fixes Traditional Chinese homophone typos and punctuation while staying verbatim to the speaker.
+4. **Step 4｜Additional Instructions (Optional)**: Provide course context, specific terminology spellings, or focus areas.
+5. **Step 5｜Live Progress & Checkpoint Recovery**: Tracks **Upload → Asr Transcription → LLM Organization → Complete** with estimated wait times (LLM summarization typically takes 1–4 minutes). If interrupted, use **"Download Recovery File (No API Key)"** or **"Resume"** to avoid paying twice for completed work.
+6. **Step 6｜Navigate TOC & Export Markdown**: Use the collapsible **Table of Contents** bar at the top of the preview to jump between chapters, then download the `.md` file for Notion, Obsidian, Typora, or HackMD.
+
+---
+
+### Option 3: Run & Package from Source (Developers — Required Tools & Setup)
+
+#### 1. Install Required Prerequisites
+
+| Tool | Required Version | How to Install |
+| --- | --- | --- |
+| **Git** | Latest stable | Windows: `winget install Git.Git` / macOS: `xcode-select --install` / Ubuntu: `sudo apt install git` |
+| **Node.js** | **`>= 22.13.0`** | Download LTS from [nodejs.org](https://nodejs.org/), or run `winget install OpenJS.NodeJS.LTS` / `brew install node@22` |
+| **pnpm** | `11.x` (managed via `packageManager`) | After installing Node.js, run `corepack enable` to activate the exact pinned version |
+| **FFmpeg** | Bundled (**no manual install needed**) | Installed automatically via `ffmpeg-static` with zero PATH configuration |
+| **JDK 17 + Android SDK** | Only if building Android APK locally | **Not required** for web or desktop development; install Temurin JDK 17 + Android Studio / Command-line Tools only if compiling `android/` |
+
+#### 2. Clone, Install Dependencies & Run
 
 ```bash
 # 1. Clone repository and install dependencies
@@ -122,7 +172,7 @@ cd NKUST_iAI_Note-tools
 corepack enable
 pnpm install
 
-# 2. Launch Desktop App (builds frontend and opens native window)
+# 2. Launch Desktop App (builds frontend and opens native Electron window)
 pnpm run electron:dev
 
 # 3. Or run in Web Dev Mode (requires two terminals)
@@ -131,9 +181,12 @@ pnpm run dev      # Terminal 2: Frontend Web UI (:3000)
 
 # 4. Run all 121 automated tests (offline mock server, zero API quota used)
 pnpm run test
+
+# 5. Package Desktop Installers locally (outputs to release/)
+pnpm run electron:build
 ```
 
-### Offline Mock Mode (Zero iAI Quota Consumed)
+#### 3. Offline Mock Mode (Zero iAI Quota Consumed)
 
 ```bash
 # Terminal 1: Start local mock iAI server (127.0.0.1:4174)
@@ -145,9 +198,9 @@ pnpm run dev
 
 Open `http://localhost:3000/?testMode=1` and enter `test-valid-key` to experience the full 6-step workflow offline.
 
-### Option 3: Mobile & Tablet Access (iOS / Android)
+#### 4. Mobile & Tablet Browser Access (iOS / Android)
 
-The web UI supports responsive layouts (RWD). Run the service on your computer or Ubuntu server (via LAN, Tailscale, or Cloudflare Tunnel), open the URL in your mobile browser, and tap **"Add to Home Screen"** for a full-screen app-like experience.
+The web UI supports responsive layouts (RWD). Connect to the hosted site or run the service on your own computer/Ubuntu server (via LAN, Tailscale, or Cloudflare Tunnel), open the URL in your mobile browser, and tap **"Add to Home Screen"** for a full-screen app-like experience.
 
 ---
 

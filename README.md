@@ -85,7 +85,8 @@ flowchart LR
 
 | 版本號 | 發布日期 | 更新重點與版本控制項目 |
 | --- | --- | --- |
-| **`v1.3.2`** | 2026-12-23 | • **Android 固定簽章金鑰（GitHub Secrets）**：移除 `build.gradle` 與 CI workflow 中寫死的 keystore 密碼，改由 GitHub Secrets（`ANDROID_KEYSTORE_BASE64` 等 4 組變數）簽章，確保 Android 使用者日後可直接覆蓋升級不須重新安裝；未設定時自動安全降級為 debug 簽章。<br>• **短錄音防過度擴寫與輸出定位標示**：於 `lib/direct-study.ts` 加入短錄音收斂規則，並於步驟 3 卡片明確標示「完整學習講義」定位，減少短音訊被過度腦補的情況。<br>• **處理進度預估時間 & 結果頁目錄錨點**：步驟 5 於 LLM 整理階段顯示預估等待時間（`模型整理中（約需 1–4 分鐘）`）避免誤判當機；步驟 6 長篇筆記頂部新增可點擊之 **「快速跳轉目錄」** 錨點列。<br>• **中英文文件同步修正**：對齊 macOS 僅建置 Apple Silicon (`arm64`) 之實際發行規格、補齊 `v1.3.1` 紀錄並將測試數量統一為 **121 項**。 |
+| **`v1.3.3`** | 2026-12-24 | • **CI 安全性強化**：Release workflow 改以 `env:` 傳遞 `RELEASE_TAG`、精準錨定 `CHANGELOG.md` 版本區段擷取，並於缺少 Android 正式簽章 Secrets 時直接失敗不輸出 debug APK。<br>• **桌面安裝包瘦身**：移除 `package.json` 中多餘的 macOS `x64` 目標，並將 CLI 工具 `shadcn` 移出 `dependencies` 至 `devDependencies` 以縮減 `app.asar` 體積。<br>• **目錄錨點修復與折疊外觀**：改用 Remark AST 與標題正規化文字配對錨點（解決特殊格式標題跳錯段落），並為長筆記目錄加上最大高度捲動與「展開全部／收合目錄」切換按鈕。<br>• **短錄音防擴寫與詳細安裝教學**：針對短逐字稿強化防延伸規則，並於中英文 README 補齊必備環境資源安裝與完整 6 步驟操作指南。 |
+| **`v1.3.2`** | 2026-12-23 | • **Android 固定簽章金鑰（GitHub Secrets）**：移除 `build.gradle` 與 CI workflow 中寫死的 keystore 密碼，改由 GitHub Secrets（`ANDROID_KEYSTORE_BASE64` 等 4 組變數）簽章，確保 Android 使用者日後可直接覆蓋升級不須重新安裝。<br>• **短錄音防過度擴寫與輸出定位標示**：於 `lib/direct-study.ts` 加入短錄音收斂規則，並於步驟 3 卡片明確標示「完整學習講義」定位，減少短音訊被過度腦補的情況。<br>• **處理進度預估時間 & 結果頁目錄錨點**：步驟 5 於 LLM 整理階段顯示預估等待時間（`模型整理中（約需 1–4 分鐘）`）避免誤判當機；步驟 6 長篇筆記頂部新增可點擊之 **「快速跳轉目錄」** 錨點列。<br>• **中英文文件同步修正**：對齊 macOS 僅建置 Apple Silicon (`arm64`) 之實際發行規格、補齊 `v1.3.1` 紀錄並將測試數量統一為 **121 項**。 |
 | **`v1.3.1`** | 2026-12-22 | • **自動更新 SHA-256 校驗安全強化**：桌面版下載更新檔後強制比對 GitHub Releases 資產之 SHA-256 digest（並隨版發布 `SHA256SUMS.txt`），驗證失敗即刪除暫存檔拒絕執行。<br>• **Android WebView 權限收緊與網域白名單**：關閉 `setAllowFileAccess`／`setAllowContentAccess`，JS 下載橋接僅限 `studynotes.wangbens.com` 網域注入。<br>• **體驗與程式碼品質維護**：統一 100 MB 檔案上限常數、移除 8 個未使用之模板套件（安裝包縮減 5–9 MB）、拆分前端元件、CI Actions 全面釘選 Commit SHA（**121 項測試全數通過**）。 |
 | **`v1.3.0`** | 2026-11-24 | • **新增 Android 手機版 APK**：GitHub Releases 同步建置 Windows (`exe`/`zip`)、macOS (`arm64.dmg`/`arm64-mac.zip`)、Linux (`AppImage`/`deb`) 與 `android.apk`，支援手機選取錄音檔與下載 `.md` 筆記。<br>• **「檢查更新」按鈕＋更新內容確認彈窗**：桌面版左上角常駐「檢查更新」按鈕（並支援背景自動搜尋），點擊後彈出視窗顯示最新版本更新內容，待使用者按「確認並開始更新」後才開始下載安裝。<br>• **介面視覺優化 & LaTeX 根治修復**：主畫面底部加入開源專案網址、隱藏右側多餘捲軸；修復 LaTeX 排版防崩潰並將規則與逐字稿以 `<system_rules>` / `<lecture_transcript>` 嚴格隔離。 |
 | **`v1.2.0`** | 2026-11-24 | • **桌面版自動檢查與左上角一鍵自動更新**：新增 `electron/preload.cjs` 與 `electron/updater-utils.mjs`，開啟桌面版 APP 自動查詢 GitHub Releases 最新版本；若有新版本即於左上角顯示更新按鈕，點擊即時顯示下載百分比並依作業系統自動啟動新版安裝（網頁版維持原貌不更動）。<br>• **新增自動更新單元測試**：全專案擴充至 **119 項自動化測試**。 |
@@ -98,42 +99,94 @@ flowchart LR
 
 ---
 
-## 💻 下載與安裝教學
+## 💻 詳細安裝與操作教學
 
-### 方式一：直接下載跨平台桌面版 APP（推薦一般使用者）
+### 前置準備：取得高科 iAI API Key（所有使用方式皆必備）
 
-前往 [**GitHub Releases**](https://github.com/WangBens/NKUST_iAI_Note-tools/releases) 下載對應作業系統的最新版本：
+1. 使用高科大校內帳號登入 **高科 iAI 平台**（`https://www.iai.nkust.edu.tw/`）。
+2. 進入個人 API Key 管理頁面，建立並複製一組 `sk-...` 開頭的 **API Key**。
+3. 確認帳號內有足夠可用額度，且能存取 `Asr`（語音轉錄）與至少一款語言模型（預設推薦 `Furen-std`）。
+4. **安全提醒**：本工具僅將 API Key 暫存於瀏覽器／程式執行期記憶體中，絕不寫入資料庫、Cookie 或復原檔；關閉視窗即清除。
 
-- **Windows（64-bit）**：`NKUST.iAI.Note.Tools.Setup.x.x.x.exe`（標準安裝程式）或 `NKUST.iAI.Note.Tools-x.x.x-win.zip`（免安裝綠色版）
-- **macOS（Apple Silicon `arm64`）**：`NKUST.iAI.Note.Tools-x.x.x-arm64.dmg` 或 `NKUST.iAI.Note.Tools-x.x.x-arm64-mac.zip`（Intel Mac 使用者請直接使用網頁版或從原始碼建置）
-- **Linux（Ubuntu / Debian / 通用）**：`NKUST.iAI.Note.Tools-x.x.x.AppImage`（免安裝可執行檔）或 `nkust-iai-note-tools_x.x.x_amd64.deb`（Debian / Ubuntu 安裝包）
-- **Android 手機**：`NKUST-iAI-Note-Tools-x.x.x-android.apk`（下載後直接安裝使用；另附 `SHA256SUMS.txt` 供驗證）
+---
 
-> **💡 首次開啟提示**：安裝並首次啟動 APP 後，程式會跳出視窗詢問 **「是否要在桌面建立捷徑？」**，點選 **「是」** 會新增於桌面，點選 **「否」** 則會新增於您安裝程式的資料夾中。
+### 方式一：直接下載跨平台桌面版 / Android 手機版 APP（推薦一般使用者，免安裝 Node.js 與 FFmpeg）
 
-### 方式二：開發者本機執行與自行打包
+前往 [**GitHub Releases**](https://github.com/WangBens/NKUST_iAI_Note-tools/releases) 下載對應作業系統的最新版本（可搭配同頁附帶的 `SHA256SUMS.txt` 驗證檔案完整性）：
 
-需求環境：**Node.js `>= 22.13.0`**、`pnpm`（透過 `corepack enable` 啟用）
+- **Windows（64-bit）**
+  - 下載 `NKUST.iAI.Note.Tools.Setup.x.x.x.exe`（標準安裝版）或 `NKUST.iAI.Note.Tools-x.x.x-win.zip`（免安裝綠色版，解壓後執行 `NKUST iAI Note Tools.exe`）。
+  - 若出現 Windows Defender SmartScreen 提示，請點選「其他資訊 → 仍要執行」。
+- **macOS（Apple Silicon `arm64`）**
+  - 下載 `NKUST.iAI.Note.Tools-x.x.x-arm64.dmg`（掛載後將 App 拖進「應用程式」資料夾）或 `NKUST.iAI.Note.Tools-x.x.x-arm64-mac.zip`。
+  - 首次開啟若提示未經識別開發者，請在 App 圖示上按右鍵選「打開」，或至「系統設定 → 隱私權與安全性」點選「仍要打開」。
+  - *(Intel Mac 使用者請直接使用網頁版，或參考方式三從原始碼執行)*
+- **Linux（Ubuntu / Debian / 通用 64-bit）**
+  - **AppImage（免安裝通用版）**：
+    ```bash
+    chmod +x NKUST.iAI.Note.Tools-x.x.x.AppImage
+    ./NKUST.iAI.Note.Tools-x.x.x.AppImage
+    ```
+  - **Debian / Ubuntu `.deb` 安裝包**：
+    ```bash
+    sudo apt install ./nkust-iai-note-tools_x.x.x_amd64.deb
+    ```
+- **Android 手機**
+  - 下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk`，於手機開啟並允許「安裝未知來源應用程式」即可安裝。自 `v1.3.2` 起採用固定正式簽章，未來更新可直接覆蓋升級不須解除安裝舊版。
+
+> **💡 桌面版首次開啟提示**：安裝並首次啟動 APP 後，程式會跳出視窗詢問 **「是否要在桌面建立捷徑？」**，點選 **「是」** 會新增於桌面，點選 **「否」** 則會新增於安裝資料夾中。日後若 GitHub Releases 有新版本，左上角「檢查更新」會自動提示並提供 SHA-256 校驗一鍵更新。
+
+---
+
+### 方式二：6 步驟操作流程（桌面版、網頁版與手機版通用）
+
+1. **步驟 1｜驗證 API Key**：貼上你的高科 iAI API Key 並點擊「驗證」，系統會自動確認連線並載入可用模型清單。
+2. **步驟 2｜上傳課堂錄音**：拖曳或選取 `MP3`、`M4A` 或 `WAV` 錄音檔（單檔上限 **100 MB**）。若曾下載過復原檔，也可於首頁直接載入免重花 Token。
+3. **步驟 3｜選擇輸出模式與 AI 模型**：
+   - **整理成學習重點講義**：自動分段條列並產出結構化講義、專有名詞表、公式與考前自我檢查（預設推薦模型：`Furen-std`）。
+   - **僅校正逐字稿**：只做繁體中文同音錯字修正與標點斷句，忠實保留原話。
+4. **步驟 4｜補充額外要求（選填）**：可輸入科目名稱、專有名詞拼法或想強調的複習方向。
+5. **步驟 5｜即時進度與防中斷保護**：畫面將依序顯示「上傳 → Asr 轉錄 → LLM 整理 → 完成」進度與預估等待時間（LLM 整理約需 1–4 分鐘）。若網路中斷可點擊 **「下載復原檔（不含 API Key）」** 或 **「續跑未完成重點」**，已完成階段不重複扣額度。
+6. **步驟 6｜檢視目錄與匯出 Markdown**：使用筆記頂部的 **「目錄跳轉」** 快速瀏覽各章節（長筆記支援展開／收合），確認無誤後點擊下載 `.md` 檔（可直接匯入 Notion、Obsidian、Typora 或 HackMD 閱讀）。
+
+---
+
+### 方式三：開發者從原始碼本機執行與自行打包（含必備資源安裝）
+
+#### 1. 安裝必備環境與工具
+
+| 必備項目 | 需求版本 | 安裝方式 |
+| --- | --- | --- |
+| **Git** | 最新穩定版 | Windows：`winget install Git.Git` / macOS：`xcode-select --install` / Ubuntu：`sudo apt install git` |
+| **Node.js** | **`>= 22.13.0`** | 至 [nodejs.org](https://nodejs.org/) 下載 LTS 版本，或使用 `winget install OpenJS.NodeJS.LTS` / `brew install node@22` |
+| **pnpm** | `11.x`（由 `packageManager` 自動管理） | 安裝 Node.js 後執行 `corepack enable` 即可自動啟用對應版本 |
+| **FFmpeg** | 已內建（**無須另行安裝**） | 專案透過 `ffmpeg-static` 自動隨套件下載，跨平台免手動設定 PATH |
+| **JDK 17 + Android SDK** | 僅編譯 Android APK 時需要 | 執行桌面版或網頁版**不須安裝**；若需於 `android/` 自行建置 APK，請安裝 Temurin JDK 17 與 Android Studio / Command-line Tools |
+
+#### 2. 下載專案、安裝套件與啟動
 
 ```bash
-# 1. 下載專案並安裝相依套件
+# 1. 下載專案並安裝所有相依套件
 git clone https://github.com/WangBens/NKUST_iAI_Note-tools.git
 cd NKUST_iAI_Note-tools
 corepack enable
 pnpm install
 
-# 2. 啟動桌面版 APP（自動建置並開啟原生視窗）
+# 2. 啟動桌面版 APP（自動建置前端並開啟 Electron 原生視窗）
 pnpm run electron:dev
 
-# 3. 或以網頁開發模式啟動（需開兩個終端機）
-pnpm run bridge   # 終端機 1：音訊與 LLM 橋接器 (:4175)
+# 3. 或以網頁開發模式啟動（需開啟兩個終端機）
+pnpm run bridge   # 終端機 1：音訊切段與 LLM 橋接器 (:4175)
 pnpm run dev      # 終端機 2：前端 Web 介面 (:3000)
 
-# 4. 執行全部 121 項自動化測試（使用離線模擬伺服器，不消耗 iAI 額度）
+# 4. 執行全部 121 項自動化測試（使用離線模擬伺服器，不消耗任何 iAI 額度）
 pnpm run test
+
+# 5. 本機打包桌面版安裝程式（產出物位於 release/ 資料夾）
+pnpm run electron:build
 ```
 
-### 離線模擬測試模式（不消耗 iAI 額度）
+#### 3. 離線模擬測試模式（零 Token 體驗完整流程）
 
 ```bash
 # 終端機 1：啟動本地模擬 iAI 伺服器 (127.0.0.1:4174)
@@ -145,9 +198,9 @@ pnpm run dev
 
 開啟 `http://localhost:3000/?testMode=1` 並輸入 `test-valid-key` 即可離線體驗完整 6 步驟流程。
 
-### 方式三：手機與平板（iOS / Android）操作方式
+#### 4. 手機與平板（iOS / Android）瀏覽器操作
 
-網頁介面已支援響應式排版（RWD）。可於電腦或 Ubuntu 伺服器啟動服務（搭配區網、Tailscale 或 Cloudflare Tunnel），在手機瀏覽器開啟網址後點擊 **「加入主畫面」** 即可如 App 般全螢幕操作。
+網頁介面支援響應式排版（RWD）。除了直接連線已部署的公開站點外，也可於個人電腦或 Ubuntu 伺服器啟動服務（搭配區網、Tailscale 或 Cloudflare Tunnel），在手機瀏覽器開啟後點擊 **「加入主畫面」** 即可如 App 般全螢幕操作。
 
 ---
 

@@ -31,7 +31,8 @@ ${LEARNING_NOTES_INSTRUCTION}
    - 絕對不可照抄語音錯字，也不可寫出「（可能為講誤）」「（假設名稱）」「(phonetic guess)」「（實為...）」。
 3. **嚴格只用提供的逐字稿資料（零腦補與短錄音篇幅節制）**：
    - **只能根據 \`<lecture_transcript>\` 內提供的逐字稿內容**整理重點，絕對不可引入逐字稿未提及的外部晶片規格數據（如自行補上 \`64KB\`、\`20KB\`、\`72MHz\`、\`2.0V~3.6V\`、\`0x0000\` 等數字）、外部架構（如未提及的 \`8086/8259A/DMA/NVMe\`）或虛構公司／機臺名稱。
-   - **短錄音切勿過度擴寫**：篇幅必須與逐字稿實際資訊量成正比。若 \`<lecture_transcript>\` 篇幅較短（例如僅 1～2 分鐘或數百字），請精簡聚焦於講者實際說出的核心重點，**絕對不可為了填滿五段式模板而自行延伸外部觀念、杜撰長篇背景介紹或補造未提及的例題**；無對應內容的次要子區塊應精簡或省略。
+   - **短錄音切勿過度擴寫（嚴格守則）**：篇幅必須與逐字稿實際資訊量成正比。若 \`<lecture_transcript>\` 篇幅較短（例如僅數十秒至 2 分鐘、少於 1,200 字），**嚴格禁止**自行延伸音訊未提及的推導公式（如未講到的串並聯公式、額外單位換算表）、背景歷史、延伸應用或憑空自創考題；沒有講到的觀念與次要複習區塊請直接精簡或省略，寧可簡潔正確也絕不湊字數。
+   - **避免常見錯別字**：全文應使用正確繁體中文用字（例如「講義」不可誤寫為「敘義」）。
    - 若老師僅口頭說「去看 Datasheet 查記憶體多大、頻率多少、工作電壓多少」而未說出具體數字，請直接寫「查閱 Datasheet 確認記憶體容量、時脈頻率與工作電壓」，**絕對不要自己填寫範例數字**。
 4. **純淨繁體中文與標準 LaTeX 格式**：
    - **全篇（包含 \`## 考前自我檢查\`）一律使用繁體中文撰寫**，不可將自我檢查條目切換成英文句子，不可混入西班牙文等其他外語單字。
@@ -104,7 +105,11 @@ function buildDirectUserMessage(transcript: string, preference?: string) {
   const prefBlock = preference?.trim()
     ? `\n\n<user_preference>\n${preference.trim()}\n</user_preference>`
     : '';
-  return `請嚴格依據系統規則（<system_rules>），僅針對下方 <lecture_transcript> 區塊中的實際授課資料整理完整重點講義。${prefBlock}\n\n<lecture_transcript>\n${transcript}\n</lecture_transcript>`;
+  const shortNotice =
+    transcript.trim().length < 1200
+      ? '\n\n<short_transcript_guard>\n本份逐字稿偏短，請嚴格只整理逐字稿中實際出現的觀念、名詞與公式，切勿補充音訊未提及的延伸公式、單位換算、進階應用或憑空自創考題；未涵蓋的複習區塊請精簡或省略。\n</short_transcript_guard>'
+      : '';
+  return `請嚴格依據系統規則（<system_rules>），僅針對下方 <lecture_transcript> 區塊中的實際授課資料整理完整重點講義。${shortNotice}${prefBlock}\n\n<lecture_transcript>\n${transcript}\n</lecture_transcript>`;
 }
 
 export async function summarizeDirectStudyNotes(

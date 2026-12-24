@@ -373,16 +373,43 @@ code {
   border-radius: 14px;
   background: #f8f9fd;
 }
+.md-toc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
 .md-toc-label {
   font-size: 0.78rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   color: #554184;
 }
+.md-toc-toggle {
+  padding: 2px 9px;
+  border: 1px solid rgba(103, 80, 164, 0.24);
+  border-radius: 999px;
+  background: #ffffff;
+  color: #554184;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.md-toc-toggle:hover {
+  border-color: #6750a4;
+  background: #f1ecfb;
+}
 .md-toc-links {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.md-toc-links.is-clamped {
+  max-height: 76px;
 }
 .md-toc-chip {
   display: inline-flex;

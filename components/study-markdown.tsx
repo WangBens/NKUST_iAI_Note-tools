@@ -1,52 +1,169 @@
-import { useMemo } from 'react';
+import { Children, isValidElement, useMemo, useState, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
+import remarkParse from 'remark-parse';
 import rehypeKatex from 'rehype-katex';
+import { unified } from 'unified';
 import 'katex/dist/katex.min.css';
 
 type TocItem = {
   id: string;
+  key: string;
   text: string;
 };
 
+type MdastNode = {
+  type?: string;
+  depth?: number;
+  value?: string;
+  alt?: string;
+  children?: MdastNode[];
+};
+
+const TOC_COLLAPSE_THRESHOLD = 6;
+
+function normalizeHeadingKey(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function toHeadingSlug(text: string, fallbackIndex: number): string {
+  const base = text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 48);
+  return base || `sec-${fallbackIndex}`;
+}
+
+function extractMdastText(node: MdastNode): string {
+  if (!node) return '';
+  if (typeof node.value === 'string') return node.value;
+  if (node.type === 'image' && typeof node.alt === 'string') return node.alt;
+  if (Array.isArray(node.children)) {
+    return node.children.map(extractMdastText).join('');
+  }
+  return '';
+}
+
+function extractReactText(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractReactText).join('');
+  }
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractReactText(node.props.children);
+  }
+  return Children.toArray(node).map(extractReactText).join('');
+}
+
 function extractH2Headings(markdown: string): TocItem[] {
   const items: TocItem[] = [];
-  let fence: string | null = null;
-  for (const rawLine of markdown.split(/\r?\n/)) {
-    const fenceMatch = rawLine.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (fenceMatch) {
-      if (!fence) fence = fenceMatch[1];
-      else if (
-        fenceMatch[1][0] === fence[0] &&
-        fenceMatch[1].length >= fence.length
-      ) {
-        fence = null;
+  const usedIds = new Map<string, number>();
+
+  try {
+    const tree = unified()
+      .use(remarkParse)
+      .use(remarkGfm)
+      .use(remarkMath)
+      .parse(markdown) as MdastNode;
+
+    const visit = (node: MdastNode) => {
+      if (node.type === 'heading' && node.depth === 2) {
+        const text = extractMdastText(node).replace(/\s+/g, ' ').trim();
+        if (text) {
+          const slug = toHeadingSlug(text, items.length);
+          const count = (usedIds.get(slug) ?? 0) + 1;
+          usedIds.set(slug, count);
+          const id = count === 1 ? `note-${slug}` : `note-${slug}-${count}`;
+          items.push({ id, key: normalizeHeadingKey(text), text });
+        }
+        return;
       }
-      continue;
-    }
-    if (fence) continue;
-    const h2 = rawLine.match(/^##\s+(.+?)\s*#*\s*$/);
-    if (h2) {
-      const text = h2[1].replace(/\*\*|`/g, '').trim();
-      if (text) {
-        items.push({ id: `note-sec-${items.length}`, text });
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) visit(child);
+      }
+    };
+    visit(tree);
+  } catch {
+    // Fallback if markdown AST parsing fails unexpectedly
+    let fence: string | null = null;
+    for (const rawLine of markdown.split(/\r?\n/)) {
+      const fenceMatch = rawLine.match(/^\s{0,3}(`{3,}|~{3,})/);
+      if (fenceMatch) {
+        if (!fence) fence = fenceMatch[1];
+        else if (
+          fenceMatch[1][0] === fence[0] &&
+          fenceMatch[1].length >= fence.length
+        ) {
+          fence = null;
+        }
+        continue;
+      }
+      if (fence) continue;
+      const h2 = rawLine.match(/^##\s+(.+?)\s*#*\s*$/);
+      if (h2) {
+        const text = h2[1].replace(/\*\*|`|__/g, '').trim();
+        if (text) {
+          const slug = toHeadingSlug(text, items.length);
+          const count = (usedIds.get(slug) ?? 0) + 1;
+          usedIds.set(slug, count);
+          const id = count === 1 ? `note-${slug}` : `note-${slug}-${count}`;
+          items.push({ id, key: normalizeHeadingKey(text), text });
+        }
       }
     }
   }
+
   return items;
 }
 
 export function StudyMarkdown({ markdown }: { markdown: string }) {
   const headings = useMemo(() => extractH2Headings(markdown), [markdown]);
-  let h2Counter = 0;
+  const [tocExpanded, setTocExpanded] = useState(false);
+
+  // Build per-render ID queues keyed by normalized heading text so special
+  // Markdown formatting (bold, inline code, links, math) always matches the TOC.
+  const idQueues = new Map<string, string[]>();
+  for (const item of headings) {
+    const list = idQueues.get(item.key);
+    if (list) list.push(item.id);
+    else idQueues.set(item.key, [item.id]);
+  }
+  let fallbackIndex = 0;
+
+  const canCollapse = headings.length > TOC_COLLAPSE_THRESHOLD;
 
   return (
     <article className="markdown-preview">
       {headings.length >= 2 && (
         <nav className="md-toc" aria-label="講義目錄跳轉">
-          <span className="md-toc-label">目錄跳轉</span>
-          <div className="md-toc-links">
+          <div className="md-toc-head">
+            <span className="md-toc-label">
+              目錄跳轉（共 {headings.length} 節）
+            </span>
+            {canCollapse && (
+              <button
+                type="button"
+                className="md-toc-toggle"
+                aria-expanded={tocExpanded}
+                onClick={() => setTocExpanded((prev) => !prev)}
+              >
+                {tocExpanded ? '收合目錄' : '展開全部'}
+              </button>
+            )}
+          </div>
+          <div
+            className={`md-toc-links${canCollapse && !tocExpanded ? ' is-clamped' : ''}`}
+          >
             {headings.map((item) => (
               <a
                 key={item.id}
@@ -71,7 +188,13 @@ export function StudyMarkdown({ markdown }: { markdown: string }) {
         skipHtml
         components={{
           h2: ({ children }) => {
-            const id = `note-sec-${h2Counter++}`;
+            const plain = extractReactText(children);
+            const key = normalizeHeadingKey(plain);
+            const queue = idQueues.get(key);
+            const id =
+              queue && queue.length > 0
+                ? queue.shift()!
+                : `note-${toHeadingSlug(plain, fallbackIndex++)}`;
             return (
               <h2 id={id} className="md-section-anchor">
                 {children}

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to publish (e.g., v1.3.2)"
+        description: "Release tag to publish (e.g., v1.3.3)"
         required: true
-        default: "v1.3.2"
+        default: "v1.3.3"
 
 permissions:
   contents: read
@@ -89,24 +89,22 @@ jobs:
       - name: Build Signed Android APK
         working-directory: android
         env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
-          TAG="${{ inputs.tag_name || github.ref_name }}"
-          VER="${TAG#v}"
+          VER="${RELEASE_TAG#v}"
           mkdir -p out-apk
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASS" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASS" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/nkust-release.jks
-            ANDROID_KEYSTORE_PATH=/tmp/nkust-release.jks gradle -PAPP_VERSION="$VER" assembleRelease
-            rm -f /tmp/nkust-release.jks
-            cp app/build/outputs/apk/release/app-release.apk "out-apk/NKUST-iAI-Note-Tools-${VER}-android.apk"
-          else
-            echo "::warning::ANDROID_KEYSTORE_* Secrets are not configured; building with debug signing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASS in GitHub Secrets for persistent release upgrades."
-            gradle -PAPP_VERSION="$VER" assembleDebug
-            cp app/build/outputs/apk/debug/app-debug.apk "out-apk/NKUST-iAI-Note-Tools-${VER}-android.apk"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASS" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASS" ]; then
+            echo "::error::ANDROID_KEYSTORE_* Secrets are required for release builds. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASS in GitHub Secrets."
+            exit 1
           fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/nkust-release.jks
+          trap 'rm -f /tmp/nkust-release.jks' EXIT
+          ANDROID_KEYSTORE_PATH=/tmp/nkust-release.jks gradle -PAPP_VERSION="$VER" assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "out-apk/NKUST-iAI-Note-Tools-${VER}-android.apk"
           ls -lh out-apk/
 
       - name: Upload Android APK Artifact
@@ -138,14 +136,20 @@ jobs:
           ls -lh dist-release/
 
       - name: Build release notes from CHANGELOG
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
         run: |
-          TAG="${{ inputs.tag_name || github.ref_name }}"
-          VER="${TAG#v}"
-          awk -v ver="$VER" '/^## /{if(found) exit; if($0 ~ ver) found=1; next} found' CHANGELOG.md > /tmp/changelog-section.md || true
+          awk -v target="## ${RELEASE_TAG}" '
+            /^## / {
+              if (found) exit
+              if ($0 == target || index($0, target " ") == 1) { found=1; next }
+            }
+            found
+          ' CHANGELOG.md > /tmp/changelog-section.md || true
           {
             echo "## 知音筆記｜NKUST iAI Note Tools 跨平台桌面與 Android 版 APP"
             echo ""
-            echo "### ✨ 本版更新（$TAG）"
+            echo "### ✨ 本版更新（$RELEASE_TAG）"
             if [ -s /tmp/changelog-section.md ]; then cat /tmp/changelog-section.md; else echo "（本版未提供 CHANGELOG 說明）"; fi
             echo ""
             echo "### 📦 跨平台安裝包下載"

@@ -263,13 +263,13 @@ jobs:
             if [ -s /tmp/changelog-section.md ]; then cat /tmp/changelog-section.md; else echo "（本版未提供 CHANGELOG 說明）"; fi
             echo ""
             cat << 'EOF'
-### 📦 跨平台安裝包下載
-- **Windows (x64)**：下載 `*-setup.exe`（Tauri v2 極致輕量安裝版，約 5 MB）
-- **macOS (Apple Silicon arm64)**：下載 `*.dmg`（約 7 MB）
-- **Linux (x64)**：下載 `*.deb`（約 6 MB）或 `*.AppImage`（含 WebKitGTK 通用免安裝）
-- **Android 手機**：下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk` 直接安裝
-- **完整性與更新驗證**：隨附 `SHA256SUMS.txt` 與 Tauri minisign 簽章檔（`latest.json`）。
-EOF
+          ### 📦 跨平台安裝包下載
+          - **Windows (x64)**：下載 `*-setup.exe`（Tauri v2 極致輕量安裝版，約 5 MB）
+          - **macOS (Apple Silicon arm64)**：下載 `*.dmg`（約 7 MB）
+          - **Linux (x64)**：下載 `*.deb`（約 6 MB）或 `*.AppImage`（含 WebKitGTK 通用免安裝）
+          - **Android 手機**：下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk` 直接安裝
+          - **完整性與更新驗證**：隨附 `SHA256SUMS.txt` 與 Tauri minisign 簽章檔（`latest.json`）。
+          EOF
           } > /tmp/release-notes.md
           cat /tmp/release-notes.md
 

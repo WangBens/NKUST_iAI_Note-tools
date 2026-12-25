@@ -2,6 +2,8 @@ import {
   cleanTranscriptRepetition,
   assertReadableNotes,
   assertNotesMath,
+  isFatalStage1Error,
+  isRateLimitError,
   normalizeNotesMarkdown,
   splitTranscript,
   TRANSCRIPT_CORRECTION_SYSTEM_PROMPT,
@@ -47,6 +49,65 @@ export type CorrectionCache = {
   terminology?: string;
   subparts?: Record<string, string>;
   responses?: Record<string, string>;
+  warnings?: string[];
+};
+
+export type Stage1ThrottleController = {
+  getLimit: () => number;
+  isThrottled: () => boolean;
+  throttleToSerial: () => boolean;
+  acquire: () => Promise<void>;
+  release: () => void;
+};
+
+export function createStage1ThrottleController(
+  initialLimit = 3,
+): Stage1ThrottleController {
+  let limit = Math.max(1, Math.floor(initialLimit));
+  let inFlight = 0;
+  let throttled = limit <= 1;
+  const waiters: Array<() => void> = [];
+
+  const wakeNext = () => {
+    while (inFlight < limit && waiters.length > 0) {
+      const next = waiters.shift();
+      if (next) {
+        inFlight += 1;
+        next();
+      }
+    }
+  };
+
+  return {
+    getLimit: () => limit,
+    isThrottled: () => throttled,
+    throttleToSerial: () => {
+      const wasParallel = limit > 1;
+      limit = 1;
+      throttled = true;
+      return wasParallel;
+    },
+    acquire: () => {
+      if (inFlight < limit) {
+        inFlight += 1;
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+    release: () => {
+      inFlight = Math.max(0, inFlight - 1);
+      wakeNext();
+    },
+  };
+}
+
+export type CorrectStudyOptions = {
+  initialConcurrency?: number;
+  rateLimitBackoffMs?: number;
+  onWarning?: (warning: string) => void;
+  throttleController?: Stage1ThrottleController;
 };
 export type SummaryCache = {
   signature: string;
@@ -202,6 +263,16 @@ export function summarySignature(
   ]);
 }
 
+function formatStage1FallbackReason(error: unknown) {
+  if (error instanceof Error && error.message.trim()) {
+    return error.message.trim().slice(0, 160);
+  }
+  if (typeof error === 'string' && error.trim()) {
+    return error.trim().slice(0, 160);
+  }
+  return '暫時性錯誤';
+}
+
 export async function correctStudyTranscript(
   text: string,
   chat: StudyChat,
@@ -209,9 +280,31 @@ export async function correctStudyTranscript(
   onProgress?: StudyProgress,
   filename = '',
   onCheckpoint?: () => void,
+  options?: CorrectStudyOptions,
 ) {
   const chunks = splitTranscript(cleanTranscriptRepetition(text));
   cache.responses ??= {};
+  const controller =
+    options?.throttleController ??
+    createStage1ThrottleController(options?.initialConcurrency ?? 3);
+  const rateLimitBackoffMs = Math.max(0, options?.rateLimitBackoffMs ?? 1_500);
+
+  const recordWarning = (warning: string) => {
+    cache.warnings ??= [];
+    if (!cache.warnings.includes(warning)) {
+      cache.warnings.push(warning);
+    }
+    options?.onWarning?.(warning);
+  };
+
+  const applyRateLimitThrottle = () => {
+    if (controller.throttleToSerial()) {
+      recordWarning(
+        '偵測到高科 iAI 429 速率限制，階段一並發已自動從 3 降速為 1（串行退避）。',
+      );
+    }
+  };
+
   if (cache.terminology !== undefined)
     cache.terminology = compactTerminology(cache.terminology);
   if (cache.terminology === undefined) {
@@ -244,14 +337,61 @@ export async function correctStudyTranscript(
       );
       onCheckpoint?.();
     } catch (error) {
-      // Glossary is optional assistance, not transcript/notes. Discard a
-      // truncated glossary entirely; never discard auth, quota/network errors.
-      if (!(error instanceof Error) || !/輸出達到長度上限/.test(error.message))
-        throw error;
+      // Glossary is optional assistance: never discard auth/quota/abort errors,
+      // but safely fall back to empty glossary on truncation or transient failure.
+      if (isFatalStage1Error(error)) throw error;
+      if (isRateLimitError(error)) {
+        applyRateLimitThrottle();
+      }
+      if (
+        !(error instanceof Error) ||
+        !/輸出達到長度上限/.test(error.message)
+      ) {
+        recordWarning(
+          `階段一術語表預取發生暫時性錯誤（${formatStage1FallbackReason(error)}），已略過術語表繼續校對逐字稿。`,
+        );
+      }
       cache.terminology = '';
     }
   }
   cache.subparts ??= {};
+  let fatalError: unknown = null;
+
+  const invokeWithThrottle = async (
+    messages: ChatMessage[],
+    maxTokens: number,
+  ): Promise<string> => {
+    for (let serialAttempt = 0; serialAttempt < 2; serialAttempt += 1) {
+      await controller.acquire();
+      let shouldRetrySerial = false;
+      try {
+        if (fatalError) throw fatalError;
+        return await chat(messages, maxTokens);
+      } catch (error) {
+        if (isFatalStage1Error(error)) {
+          fatalError ??= error;
+          throw error;
+        }
+        if (isRateLimitError(error)) {
+          applyRateLimitThrottle();
+          if (serialAttempt === 0) {
+            shouldRetrySerial = true;
+          } else {
+            throw error;
+          }
+        } else {
+          throw error;
+        }
+      } finally {
+        controller.release();
+      }
+      if (shouldRetrySerial && rateLimitBackoffMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, rateLimitBackoffMs));
+      }
+    }
+    throw new Error('階段一速率限制重試已用完。');
+  };
+
   async function correctPiece(
     piece: string,
     index: number,
@@ -260,6 +400,7 @@ export async function correctStudyTranscript(
     after: string,
     depth = 0,
   ): Promise<string> {
+    if (fatalError) throw fatalError;
     const key = JSON.stringify([index, path, piece]);
     if (cache.subparts![key]) return cache.subparts![key];
     try {
@@ -273,7 +414,31 @@ export async function correctStudyTranscript(
               filename,
             );
       if (cache.responses![key] === undefined) {
-        cache.responses![key] = await chat(messages, 8_192);
+        let reply: string;
+        try {
+          reply = await invokeWithThrottle(messages, 8_192);
+        } catch (chatError) {
+          if (isFatalStage1Error(chatError)) {
+            fatalError ??= chatError;
+            throw chatError;
+          }
+          if (
+            chatError instanceof Error &&
+            /輸出達到長度上限/.test(chatError.message)
+          ) {
+            throw chatError;
+          }
+          const fallback = normalizeTranscriptPunctuation(
+            await toTraditionalStudyText(piece),
+          );
+          recordWarning(
+            `第 ${index + 1} 段逐字稿校對失敗（${formatStage1FallbackReason(chatError)}），已安全回退為繁體轉換＋標點正規化原文。`,
+          );
+          cache.subparts![key] = fallback;
+          onCheckpoint?.();
+          return fallback;
+        }
+        cache.responses![key] = reply;
         onCheckpoint?.();
       }
       const result = normalizeTranscriptPunctuation(
@@ -322,21 +487,26 @@ export async function correctStudyTranscript(
       return result;
     }
   }
-  // Bounded parallel Stage 1 correction (concurrency = 3) preserving exact order & cache checkpoints.
+  // Bounded parallel Stage 1 correction (default concurrency = 3, dynamically throttles to 1 on 429)
+  // preserving exact order, checkpoints, and single-chunk fallback resilience.
   const startIndex = cache.parts.length;
   const remaining = chunks.length - startIndex;
   if (remaining > 0) {
     const results = Array.from({ length: remaining }, () => '');
     let nextOffset = 0;
     let completed = startIndex;
-    const concurrency = Math.min(3, remaining);
+    const workerCount = Math.min(controller.getLimit(), remaining);
 
     const worker = async () => {
-      while (true) {
+      while (!fatalError) {
         const offset = nextOffset++;
         if (offset >= remaining) break;
         const index = startIndex + offset;
-        onProgress?.('correcting', Math.min(chunks.length, completed + 1), chunks.length);
+        onProgress?.(
+          'correcting',
+          Math.min(chunks.length, completed + 1),
+          chunks.length,
+        );
         const corrected = await correctPiece(
           chunks[index],
           index,
@@ -351,7 +521,8 @@ export async function correctStudyTranscript(
       }
     };
 
-    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    if (fatalError) throw fatalError;
     for (const part of results) {
       cache.parts.push(part);
     }

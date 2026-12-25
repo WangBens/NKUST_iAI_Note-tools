@@ -74,8 +74,9 @@ test('Tauri v2 updater configuration in tauri.conf.json has a valid pubkey, offi
   );
   assert.ok(
     typeof conf.app?.security?.csp === 'string' &&
-      conf.app.security.csp.includes("script-src 'self'"),
-    'Tauri CSP must be explicitly configured (never null)',
+      conf.app.security.csp.includes("script-src 'self'") &&
+      conf.app.security.csp.includes("connect-src 'self' blob:"),
+    'Tauri CSP must be explicitly configured (never null) and allow blob: in connect-src',
   );
 });
 

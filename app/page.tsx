@@ -48,6 +48,7 @@ import {
 import {
   correctStudyTranscript,
   correctionSignature,
+  createStage1ThrottleController,
   summarySignature,
   type CorrectionCache,
 } from '@/lib/study-notes';
@@ -70,8 +71,7 @@ import {
   MAX_FILE_MB,
   buildMarkdown,
   cleanTranscriptRepetition,
-  extractChatContent,
-  assertCompleteChatResponse,
+  executeChatWithRetry,
   extractErrorMessage,
   extractTranscript,
   formatBytes,
@@ -210,7 +210,7 @@ export default function Home() {
     setHasPendingRecovery(
       Boolean(
         cache?.recovery?.pending.length ||
-          cache?.recovery?.reader?.pending.length,
+        cache?.recovery?.reader?.pending.length,
       ),
     );
   };
@@ -716,20 +716,23 @@ export default function Home() {
     signal: AbortSignal,
     taskLabel: '逐字稿校正' | '重點整理',
     maxTokens = 12_288,
+    chatOptions?: { onRateLimit?: () => void },
   ) => {
-    const maxAttempts = 2;
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      let response: { status: number; raw: string; retryAfter: string | null };
-      try {
-        const body = JSON.stringify({
-          model,
-          temperature: 0.1,
-          frequency_penalty: 0.2,
-          stream: false,
-          max_tokens: maxTokens,
-          chat_template_kwargs: { enable_thinking: false },
-          messages,
-        });
+    const body = JSON.stringify({
+      model,
+      temperature: 0.1,
+      frequency_penalty: 0.2,
+      stream: false,
+      max_tokens: maxTokens,
+      chat_template_kwargs: { enable_thinking: false },
+      messages,
+    });
+    return executeChatWithRetry({
+      taskLabel,
+      maxAttempts: 3,
+      signal,
+      onRateLimit: chatOptions?.onRateLimit,
+      send: async () => {
         if (isTestMode) {
           const direct = await fetch(`${runtimeApiBase()}/chat/completions`, {
             method: 'POST',
@@ -740,154 +743,103 @@ export default function Home() {
             signal,
             body,
           });
-          response = {
+          return {
             status: direct.status,
             raw: await direct.text(),
             retryAfter: direct.headers.get('Retry-After'),
           };
-        } else {
-          const bridgeBase = await resolveBridgeBaseUrl();
-          bridgeBaseRef.current = bridgeBase;
-          const streamed = await fetch(
-            `${bridgeBase}/v1/chat/completions`,
-            {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${apiKey.trim()}`,
-                'Content-Type': 'application/json',
-              },
-              signal,
-              body,
-            },
-          );
-          if (!streamed.ok || !streamed.body) {
-            response = {
-              status: streamed.status || 502,
-              raw: await streamed.text(),
-              retryAfter: streamed.headers.get('Retry-After'),
-            };
-          } else {
-            const reader = streamed.body.getReader();
-            const decoder = new TextDecoder();
-            let pending = '';
-            let resultPayload: unknown;
-            let errorEvent: BridgeEvent | undefined;
-            const consumeLine = (line: string) => {
-              if (!line.trim()) return;
-              let event: BridgeEvent;
-              try {
-                event = JSON.parse(line) as BridgeEvent;
-              } catch {
-                return;
-              }
-              if (event.type === 'progress') {
-                setStatus((current) => ({
-                  ...current,
-                  detail:
-                    event.message ?? 'iAI 仍在處理；連線正常，請勿關閉此頁面。',
-                }));
-              } else if (event.type === 'result') {
-                resultPayload = event.payload;
-              } else if (event.type === 'error') {
-                errorEvent = event;
-              }
-            };
-            while (true) {
-              const { done, value } = await reader.read();
-              pending += decoder.decode(value, { stream: !done });
-              const lines = pending.split('\n');
-              pending = done ? '' : (lines.pop() ?? '');
-              for (const line of lines) consumeLine(line);
-              if (done) break;
-            }
-            if (pending) consumeLine(pending);
-            response = errorEvent
-              ? {
-                  status: errorEvent.status ?? 502,
-                  raw: JSON.stringify({
-                    error: { message: errorEvent.message ?? 'LLM 處理失敗。' },
-                  }),
-                  retryAfter: errorEvent.retryAfter ?? null,
-                }
-              : resultPayload !== undefined
-                ? {
-                    status: 200,
-                    raw: JSON.stringify(resultPayload),
-                    retryAfter: null,
-                  }
-                : {
-                    status: 502,
-                    raw: JSON.stringify({
-                      error: { message: 'LLM 連線結束，但沒有收到結果。' },
-                    }),
-                    retryAfter: null,
-                  };
+        }
+        const bridgeBase = await resolveBridgeBaseUrl();
+        bridgeBaseRef.current = bridgeBase;
+        const streamed = await fetch(`${bridgeBase}/v1/chat/completions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${apiKey.trim()}`,
+            'Content-Type': 'application/json',
+          },
+          signal,
+          body,
+        });
+        if (!streamed.ok || !streamed.body) {
+          return {
+            status: streamed.status || 502,
+            raw: await streamed.text(),
+            retryAfter: streamed.headers.get('Retry-After'),
+          };
+        }
+        const reader = streamed.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = '';
+        let resultPayload: unknown;
+        let errorEvent: BridgeEvent | undefined;
+        const consumeLine = (line: string) => {
+          if (!line.trim()) return;
+          let event: BridgeEvent;
+          try {
+            event = JSON.parse(line) as BridgeEvent;
+          } catch {
+            return;
           }
+          if (event.type === 'progress') {
+            setStatus((current) => ({
+              ...current,
+              detail:
+                event.message ?? 'iAI 仍在處理；連線正常，請勿關閉此頁面。',
+            }));
+          } else if (event.type === 'result') {
+            resultPayload = event.payload;
+          } else if (event.type === 'error') {
+            errorEvent = event;
+          }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          pending += decoder.decode(value, { stream: !done });
+          const lines = pending.split('\n');
+          pending = done ? '' : (lines.pop() ?? '');
+          for (const line of lines) consumeLine(line);
+          if (done) break;
         }
-      } catch (reason) {
-        if (isAbortError(reason)) throw reason;
-        throw new Error(
-          `${taskLabel}過程連線中斷。已取得的逐字稿仍保留，可直接重試 LLM 處理。`,
+        if (pending) consumeLine(pending);
+        return errorEvent
+          ? {
+              status: errorEvent.status ?? 502,
+              raw: JSON.stringify({
+                error: { message: errorEvent.message ?? 'LLM 處理失敗。' },
+              }),
+              retryAfter: errorEvent.retryAfter ?? null,
+            }
+          : resultPayload !== undefined
+            ? {
+                status: 200,
+                raw: JSON.stringify(resultPayload),
+                retryAfter: null,
+              }
+            : {
+                status: 502,
+                raw: JSON.stringify({
+                  error: { message: 'LLM 連線結束，但沒有收到結果。' },
+                }),
+                retryAfter: null,
+              };
+      },
+      waitDelay: async (context) => {
+        setPhase('waiting');
+        await waitWithCountdown(context.delayMs, signal, (seconds) =>
+          setStatus({
+            title:
+              context.reason === 'loading'
+                ? `${model} 正在載入`
+                : context.reason === 'rate_limit'
+                  ? 'IAI 請求過於頻繁（429），已降速排隊'
+                  : context.reason === 'network' || context.reason === 'timeout'
+                    ? `${taskLabel}連線逾時，正在自動重試`
+                    : 'IAI 目前忙碌',
+            detail: `${seconds} 秒後自動重試（${context.attempt + 1}/${context.maxAttempts - 1}）。`,
+          }),
         );
-      }
-      const raw = response.raw;
-      if (response.status >= 200 && response.status < 300) {
-        let payload: unknown;
-        try {
-          payload = raw ? JSON.parse(raw) : null;
-        } catch {
-          throw new Error('LLM 回傳格式不是有效的 JSON。');
-        }
-        const content = extractChatContent(payload);
-        try {
-          assertCompleteChatResponse(payload);
-        } catch (reason) {
-          // Notes may retain a visibly PARTIAL response without paying to regenerate it.
-          // Transcript correction retains its strict completeness requirement.
-          if (
-            taskLabel === '重點整理' &&
-            (payload as { choices?: { finish_reason?: string }[] })
-              ?.choices?.[0]?.finish_reason !== 'content_filter'
-          )
-            throw Object.assign(reason as Error, { partialContent: content });
-          throw reason;
-        }
-        if (!content)
-          throw Object.assign(
-            new Error('LLM 已回應，但沒有找到可讀取的整理內容。'),
-            { contentUnusable: true },
-          );
-        return content;
-      }
-      const message = extractErrorMessage(
-        raw,
-        `IAI 回傳 HTTP ${response.status}`,
-      );
-      if (isBudgetExceededMessage(`${message}\n${raw}`)) {
-        throw new Error(
-          `iAI API 額度已用完（budget_exceeded），不是模型未回應。請到高科 iAI 後台提高或重設額度後，再使用下方按鈕續跑；已完成的逐字稿與分段會保留。`,
-        );
-      }
-      if (
-        attempt >= maxAttempts - 1 ||
-        !(
-          (response.status === 429 || response.status === 503) &&
-          !/連線結束/.test(message)
-        )
-      )
-        throw new Error(`${taskLabel}失敗：${message}`);
-      const delay = retryDelayMs(response.retryAfter, attempt);
-      setPhase('waiting');
-      await waitWithCountdown(delay, signal, (seconds) =>
-        setStatus({
-          title: isModelLoadingMessage(message)
-            ? `${model} 正在載入`
-            : 'IAI 目前忙碌',
-          detail: `${seconds} 秒後自動重試（${attempt + 1}/${maxAttempts - 1}）。`,
-        }),
-      );
-    }
-    throw new Error('模型重試次數已用完。');
+      },
+    });
   };
 
   const correctTranscript = async (text: string, signal: AbortSignal) => {
@@ -904,11 +856,25 @@ export default function Home() {
         correctionCacheRef.current.signature = signature;
       else correctionCacheRef.current = { signature, parts: [] };
     }
+    const throttle = createStage1ThrottleController(3);
+    const cache = correctionCacheRef.current;
     return correctStudyTranscript(
       cleanedText,
       (messages, maxTokens) =>
-        postChatWithRetry(messages, signal, '逐字稿校正', maxTokens),
-      correctionCacheRef.current,
+        postChatWithRetry(messages, signal, '逐字稿校正', maxTokens, {
+          onRateLimit: () => {
+            if (throttle.throttleToSerial()) {
+              const warning =
+                '偵測到高科 iAI 429 速率限制，階段一並發已自動從 3 降速為 1（串行退避）。';
+              cache.warnings ??= [];
+              if (!cache.warnings.includes(warning)) {
+                cache.warnings.push(warning);
+              }
+              setStatus((current) => ({ ...current, detail: warning }));
+            }
+          },
+        }),
+      cache,
       (_stage, current, total) => {
         saveCheckpoint(rawTranscriptRef.current || text);
         setPhase('correcting');
@@ -921,12 +887,19 @@ export default function Home() {
         );
         setStatus({
           title: `逐字稿校對與繁體轉換（第 ${current}/${total} 段）`,
-          detail:
-            '正在並行補全標點、統一繁體中文並依學科脈絡修復中英諧音錯字。',
+          detail: throttle.isThrottled()
+            ? '已偵測速率限制並切換為單線程串行校對，避免重複觸發 429。'
+            : '正在並行補全標點、統一繁體中文並依學科脈絡修復中英諧音錯字。',
         });
       },
       file?.name,
       () => saveCheckpoint(rawTranscriptRef.current || text),
+      {
+        throttleController: throttle,
+        onWarning: (warning) => {
+          setStatus((current) => ({ ...current, detail: warning }));
+        },
+      },
     );
   };
 
@@ -1379,7 +1352,8 @@ export default function Home() {
               </h1>
               <p className="hero-copy">
                 上傳錄音，先由 <strong>Asr</strong> 轉錄，再由你選擇的高科 iAI
-                模型（Nkust / Furen 系列）校正繁體中文與英文專有名詞，並可完整整理學習重點。
+                模型（Nkust / Furen
+                系列）校正繁體中文與英文專有名詞，並可完整整理學習重點。
               </p>
               <div className="hero-pills">
                 <span>
@@ -1866,13 +1840,17 @@ export default function Home() {
                         cancelled: '已取消',
                       };
                       const estRemain =
-                        busy && progress >= 10 && progress < 99 && elapsedSeconds >= 3
+                        busy &&
+                        progress >= 10 &&
+                        progress < 99 &&
+                        elapsedSeconds >= 3
                           ? Math.min(
                               900,
                               Math.max(
                                 5,
                                 Math.round(
-                                  (elapsedSeconds * (100 - progress)) / progress,
+                                  (elapsedSeconds * (100 - progress)) /
+                                    progress,
                                 ),
                               ),
                             )
@@ -2103,13 +2081,13 @@ export default function Home() {
                 </Button>
               )}
               {partialResult && hasPendingRecovery && (
-                  <Button
-                    variant="outline"
-                    onClick={() => void retrySummaryOnly()}
-                  >
-                    <RefreshCw size={17} /> 補齊未完成段落（保留已完成內容）
-                  </Button>
-                )}
+                <Button
+                  variant="outline"
+                  onClick={() => void retrySummaryOnly()}
+                >
+                  <RefreshCw size={17} /> 補齊未完成段落（保留已完成內容）
+                </Button>
+              )}
               <button
                 type="button"
                 className="restart-link"
@@ -2122,8 +2100,12 @@ export default function Home() {
         </div>
       </section>
       <footer>
-        <span>高科 iAI · Asr 語音轉錄 · Nkust / Furen 逐字稿校正與學習重點整理</span>
-        <span className="footer-sep" aria-hidden="true">·</span>
+        <span>
+          高科 iAI · Asr 語音轉錄 · Nkust / Furen 逐字稿校正與學習重點整理
+        </span>
+        <span className="footer-sep" aria-hidden="true">
+          ·
+        </span>
         <a
           href="https://github.com/WangBens/NKUST_iAI_Note-tools"
           target="_blank"

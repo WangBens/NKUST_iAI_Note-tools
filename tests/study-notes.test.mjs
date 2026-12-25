@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   correctionMessages,
   correctStudyTranscript,
+  createStage1ThrottleController,
   summarizeStudyTranscript,
   summarySignature,
   NOTES_REVIEW_SYSTEM_PROMPT,
@@ -16,12 +17,14 @@ import {
   assertCompleteChatResponse,
   assertReadableNotes,
   buildMarkdown,
+  executeChatWithRetry,
   extractChatContent,
   stripMarkdownFence,
   normalizeNotesMarkdown,
   extractErrorMessage,
   assertNotesMath,
 } from '../lib/iai-workflow.ts';
+import { encodeCheckpoint, decodeCheckpoint } from '../lib/study-checkpoint.ts';
 
 function data(messages) {
   return JSON.parse(
@@ -387,4 +390,334 @@ test('Markdown keeps fenced programs intact and rejects unclosed math or code', 
   assert.throws(() => assertReadableNotes('## 公式\n$$\nx^2'), /未完整閉合/);
   assert.throws(() => assertReadableNotes('```python\nprint(2)'), /未完整閉合/);
   assert.doesNotThrow(() => assertReadableNotes('## 公式\n$$\nx^2\n$$'));
+});
+
+test('executeChatWithRetry retries HTTP 504, transient network timeouts, and 429 while aborting immediately on 401 and budget_exceeded', async () => {
+  // 1. HTTP 504 retries and succeeds
+  let attempts504 = 0;
+  const ok504 = await executeChatWithRetry({
+    taskLabel: '逐字稿校正',
+    maxAttempts: 3,
+    waitDelay: async () => {},
+    send: async () => {
+      attempts504 += 1;
+      if (attempts504 < 3) {
+        return {
+          status: 504,
+          raw: JSON.stringify({ error: { message: 'Gateway Time-out' } }),
+          retryAfter: null,
+        };
+      }
+      return {
+        status: 200,
+        raw: JSON.stringify({
+          choices: [
+            { message: { content: '校正成功' }, finish_reason: 'stop' },
+          ],
+        }),
+        retryAfter: null,
+      };
+    },
+  });
+  assert.equal(ok504, '校正成功');
+  assert.equal(attempts504, 3);
+
+  // 2. Transient network/timeout error retries and succeeds
+  let attemptsNet = 0;
+  const okNet = await executeChatWithRetry({
+    taskLabel: '逐字稿校正',
+    maxAttempts: 3,
+    waitDelay: async () => {},
+    send: async () => {
+      attemptsNet += 1;
+      if (attemptsNet === 1) {
+        throw new TypeError('fetch failed: ETIMEDOUT');
+      }
+      return {
+        status: 200,
+        raw: JSON.stringify({
+          choices: [
+            { message: { content: '重連成功' }, finish_reason: 'stop' },
+          ],
+        }),
+        retryAfter: null,
+      };
+    },
+  });
+  assert.equal(okNet, '重連成功');
+  assert.equal(attemptsNet, 2);
+
+  // 3. HTTP 429 triggers onRateLimit and retries
+  let rateLimitSignals = 0;
+  let attempts429 = 0;
+  const ok429 = await executeChatWithRetry({
+    taskLabel: '逐字稿校正',
+    maxAttempts: 3,
+    onRateLimit: () => {
+      rateLimitSignals += 1;
+    },
+    waitDelay: async () => {},
+    send: async () => {
+      attempts429 += 1;
+      if (attempts429 === 1) {
+        return {
+          status: 429,
+          raw: JSON.stringify({ error: { message: 'Too Many Requests' } }),
+          retryAfter: '1',
+        };
+      }
+      return {
+        status: 200,
+        raw: JSON.stringify({
+          choices: [
+            { message: { content: '限流後成功' }, finish_reason: 'stop' },
+          ],
+        }),
+        retryAfter: null,
+      };
+    },
+  });
+  assert.equal(ok429, '限流後成功');
+  assert.equal(rateLimitSignals, 1);
+
+  // 4. HTTP 401 never retries
+  let attempts401 = 0;
+  await assert.rejects(
+    executeChatWithRetry({
+      taskLabel: '逐字稿校正',
+      maxAttempts: 3,
+      waitDelay: async () => {},
+      send: async () => {
+        attempts401 += 1;
+        return {
+          status: 401,
+          raw: JSON.stringify({ error: { message: 'Invalid API key' } }),
+          retryAfter: null,
+        };
+      },
+    }),
+    /HTTP 401/,
+  );
+  assert.equal(attempts401, 1);
+
+  // 5. budget_exceeded never retries (even if upstream sends 429)
+  let attemptsBudget = 0;
+  let budgetRateLimitSignals = 0;
+  await assert.rejects(
+    executeChatWithRetry({
+      taskLabel: '逐字稿校正',
+      maxAttempts: 3,
+      onRateLimit: () => {
+        budgetRateLimitSignals += 1;
+      },
+      waitDelay: async () => {},
+      send: async () => {
+        attemptsBudget += 1;
+        return {
+          status: 429,
+          raw: JSON.stringify({
+            error: { message: 'budget_exceeded: user over budget' },
+          }),
+          retryAfter: null,
+        };
+      },
+    }),
+    /budget_exceeded/,
+  );
+  assert.equal(attemptsBudget, 1);
+  assert.equal(budgetRateLimitSignals, 0);
+});
+
+function makeUniqueChunk(chunkNo, targetChars = 2900, bodyPrefix = '') {
+  const sentences = [];
+  let len = 0;
+  let seq = 1;
+  if (bodyPrefix) {
+    sentences.push(bodyPrefix);
+    len += bodyPrefix.length;
+  }
+  while (len < targetChars) {
+    const line = `第${chunkNo}段第${seq}條說明向量微積分與常微分方程概念編號${chunkNo * 1000 + seq}。`;
+    sentences.push(line);
+    len += line.length;
+    seq += 1;
+  }
+  return sentences.join('');
+}
+
+test('Stage 1 dynamically throttles global concurrency from 3 to 1 upon HTTP 429', async () => {
+  const chunks = Array.from({ length: 6 }, (_, i) => makeUniqueChunk(i + 1));
+  const raw = chunks.join('\n\n');
+  const cache = { signature: 'throttle-429', parts: [], terminology: '' };
+  const controller = createStage1ThrottleController(3);
+  const warnings = [];
+
+  let inFlight = 0;
+  let peakBefore429 = 0;
+  let peakAfterDrain = 0;
+  let triggered429 = false;
+  let drainedAfter429 = false;
+
+  const result = await correctStudyTranscript(
+    raw,
+    async (messages) => {
+      const payload = data(messages);
+      inFlight += 1;
+      if (!triggered429) {
+        peakBefore429 = Math.max(peakBefore429, inFlight);
+      } else if (drainedAfter429) {
+        peakAfterDrain = Math.max(peakAfterDrain, inFlight);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      try {
+        if (!triggered429 && payload.segment === 2) {
+          triggered429 = true;
+          throw Object.assign(
+            new Error('逐字稿校正失敗：HTTP 429 Too Many Requests'),
+            {
+              status: 429,
+            },
+          );
+        }
+        return payload.source;
+      } finally {
+        inFlight -= 1;
+        if (triggered429 && inFlight === 0) {
+          drainedAfter429 = true;
+        }
+      }
+    },
+    cache,
+    undefined,
+    'eng-math.m4a',
+    undefined,
+    {
+      throttleController: controller,
+      rateLimitBackoffMs: 5,
+      onWarning: (w) => warnings.push(w),
+    },
+  );
+
+  assert.equal(controller.getLimit(), 1);
+  assert.equal(controller.isThrottled(), true);
+  assert.ok(
+    peakBefore429 >= 2,
+    `expected parallel start, got ${peakBefore429}`,
+  );
+  assert.equal(peakAfterDrain, 1, 'must stay strictly serial after 429 drain');
+  assert.ok(cache.parts.length >= 6);
+  assert.ok(warnings.some((w) => /429/.test(w) && /降速為 1/.test(w)));
+  assert.match(result, /第6段第1條說明/);
+});
+
+test('Stage 1 falls back to Traditional + punctuated original chunk on 504 or timeout without aborting batch', async () => {
+  const seg1 = makeUniqueChunk(1, 2700);
+  const seg2 = Array.from(
+    { length: 42 },
+    (_, i) =>
+      `第${i + 1}节大家今天要复习复数运算和傅立叶级数并且讨论头发干燥与手表公里数另外注意误差分析`,
+  ).join(' ');
+  const seg3 = makeUniqueChunk(3, 2700);
+  const raw = [seg1, seg2, seg3].join('\n\n');
+
+  for (const failure of [
+    Object.assign(new Error('逐字稿校正失敗：IAI 回傳 HTTP 504'), {
+      status: 504,
+      transient: true,
+    }),
+    Object.assign(new Error('逐字稿校正過程連線中斷或逾時（ETIMEDOUT）'), {
+      transient: true,
+      code: 'network_timeout',
+    }),
+  ]) {
+    const cache = { signature: 'fallback-test', parts: [], terminology: '' };
+    const warnings = [];
+    const output = await correctStudyTranscript(
+      raw,
+      async (messages) => {
+        const payload = data(messages);
+        if (payload.segment === 2) {
+          throw failure;
+        }
+        return `【已校正第${payload.segment}段】${payload.source}`;
+      },
+      cache,
+      undefined,
+      'math.m4a',
+      undefined,
+      {
+        rateLimitBackoffMs: 0,
+        onWarning: (w) => warnings.push(w),
+      },
+    );
+
+    assert.ok(cache.parts.length >= 3);
+    assert.match(cache.parts[0], /【已校正第1段】/);
+    assert.match(cache.parts[cache.parts.length - 1], /【已校正第/);
+    // Fallback chunk must be converted to Traditional Chinese with punctuation restored
+    assert.match(cache.parts[1], /複習複數運算/);
+    assert.match(cache.parts[1], /頭髮乾燥/);
+    assert.match(cache.parts[1], /[，。]/);
+    assert.doesNotMatch(cache.parts[1], /复习|复数|头发/);
+    assert.ok(warnings.some((w) => /第 2 段/.test(w) && /回退/.test(w)));
+    assert.ok(cache.warnings?.some((w) => /第 2 段/.test(w)));
+    assert.match(output, /【已校正第1段】/);
+
+    // Verify checkpoint round-trip accepts cache.warnings
+    const encoded = encodeCheckpoint({
+      version: 1,
+      savedAt: Date.now(),
+      filename: 'math.m4a',
+      model: 'Furen-std',
+      mode: 'transcript',
+      preference: '',
+      raw,
+      transcript: output,
+      correction: cache,
+      summary: null,
+    });
+    const decoded = decodeCheckpoint(encoded);
+    assert.deepEqual(decoded.correction?.warnings, cache.warnings);
+  }
+});
+
+test('Stage 1 aborts immediately on HTTP 401 and budget_exceeded without falling back', async () => {
+  const raw = [
+    makeUniqueChunk(1, 2700),
+    makeUniqueChunk(2, 2700),
+    makeUniqueChunk(3, 2700),
+  ].join('\n\n');
+
+  for (const [label, fatalError] of [
+    [
+      'HTTP 401',
+      Object.assign(new Error('逐字稿校正失敗（HTTP 401）：Unauthorized'), {
+        status: 401,
+        code: 'auth_error',
+      }),
+    ],
+    [
+      'budget_exceeded',
+      Object.assign(new Error('iAI API 額度已用完（budget_exceeded）'), {
+        status: 429,
+        code: 'budget_exceeded',
+      }),
+    ],
+  ]) {
+    const cache = { signature: `fatal-${label}`, parts: [], terminology: '' };
+    await assert.rejects(
+      correctStudyTranscript(
+        raw,
+        async (messages) => {
+          const payload = data(messages);
+          if (payload.segment === 2) throw fatalError;
+          return payload.source;
+        },
+        cache,
+      ),
+      new RegExp(label === 'HTTP 401' ? '401' : 'budget_exceeded'),
+    );
+    assert.equal(cache.parts.length, 0);
+    assert.equal(cache.warnings, undefined);
+  }
 });

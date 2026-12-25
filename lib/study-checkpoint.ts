@@ -90,6 +90,11 @@ export function decodeCheckpoint(value: string): StudyCheckpoint {
   )
     throw new Error('校正回覆資料無效');
   if (
+    job.correction?.warnings !== undefined &&
+    !strings(job.correction.warnings)
+  )
+    throw new Error('校正警告資料無效');
+  if (
     job.summary &&
     (typeof job.summary.signature !== 'string' ||
       !strings(job.summary.parts) ||

@@ -91,6 +91,16 @@ export function isRetryableStatus(status: number) {
   return [408, 425, 429, 500, 502, 503, 504, 524].includes(status);
 }
 
+export function isRetryableChatStatus(status: number) {
+  return [408, 429, 503, 504, 524].includes(status);
+}
+
+export function isTransientNetworkErrorMessage(message: string) {
+  return /(timeout|timed\s*out|fetch\s*failed|failed\s*to\s*fetch|load\s*failed|network\s*error|socket\s*hang\s*up|econnreset|etimedout|econnrefused|ehostunreach|enotfound|epipe|連線中斷|連線逾時|回應逾時|處理逾時|gateway\s*time-?out|http\s*(?:408|503|504|524))/i.test(
+    message,
+  );
+}
+
 export function isModelLoadingMessage(message: string) {
   return /(model.*load|load.*model|warming|warm.?up|cold.?start|模型.*載入|載入.*模型|模型.*準備)/i.test(
     message,
@@ -101,6 +111,224 @@ export function isBudgetExceededMessage(message: string) {
   return /(ExceededBudget|budget_exceeded|over budget|額度.*(?:不足|用完|超過)|超出.*額度)/i.test(
     message,
   );
+}
+
+export function isAuthError(error: unknown) {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as {
+    status?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  if (record.status === 401 || record.code === 'auth_error') return true;
+  const message = typeof record.message === 'string' ? record.message : '';
+  return /(?:\bhttp\s*401\b|\b401\b|unauthorized|invalid.*api.?key|api.?key.*invalid|authentication\s*failed)/i.test(
+    message,
+  );
+}
+
+export function isRateLimitError(error: unknown) {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as {
+    status?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  const message = typeof record.message === 'string' ? record.message : '';
+  if (record.code === 'budget_exceeded' || isBudgetExceededMessage(message)) {
+    return false;
+  }
+  if (record.status === 429 || record.code === 'rate_limit') return true;
+  return /(?:\bhttp\s*429\b|\b429\b|too\s*many\s*requests|rate\s*limit|請求過於頻繁)/i.test(
+    message,
+  );
+}
+
+export function isFatalStage1Error(error: unknown) {
+  if (!error || typeof error !== 'object') return false;
+  const record = error as { name?: unknown; code?: unknown; message?: unknown };
+  if (record.name === 'AbortError') return true;
+  if (isAuthError(error)) return true;
+  const message = typeof record.message === 'string' ? record.message : '';
+  return record.code === 'budget_exceeded' || isBudgetExceededMessage(message);
+}
+
+export type ChatHttpResponse = {
+  status: number;
+  raw: string;
+  retryAfter: string | null;
+};
+
+export type ChatRetryWaitContext = {
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  reason: 'network' | 'rate_limit' | 'timeout' | 'loading' | 'busy';
+  status?: number;
+  message: string;
+};
+
+export async function executeChatWithRetry(options: {
+  taskLabel: '逐字稿校正' | '重點整理';
+  maxAttempts?: number;
+  signal?: AbortSignal;
+  send: (attempt: number) => Promise<ChatHttpResponse>;
+  onRateLimit?: () => void;
+  waitDelay?: (context: ChatRetryWaitContext) => Promise<void>;
+}): Promise<string> {
+  const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
+  const wait =
+    options.waitDelay ??
+    ((context: ChatRetryWaitContext) =>
+      new Promise<void>((resolve, reject) => {
+        if (options.signal?.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const timer = setTimeout(() => {
+          options.signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, context.delayMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        options.signal?.addEventListener('abort', onAbort, { once: true });
+      }));
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let response: ChatHttpResponse | null = null;
+    let networkError: unknown = null;
+    try {
+      response = await options.send(attempt);
+    } catch (reason) {
+      if (
+        (reason instanceof DOMException && reason.name === 'AbortError') ||
+        (reason instanceof Error && reason.name === 'AbortError')
+      ) {
+        throw reason;
+      }
+      networkError = reason;
+    }
+
+    if (networkError) {
+      const errMsg =
+        networkError instanceof Error
+          ? networkError.message
+          : typeof networkError === 'string'
+            ? networkError
+            : '連線中斷';
+      if (attempt < maxAttempts - 1) {
+        const delayMs = retryDelayMs(null, attempt);
+        await wait({
+          attempt,
+          maxAttempts,
+          delayMs,
+          reason: 'network',
+          message: errMsg,
+        });
+        continue;
+      }
+      const detail = errMsg ? `（${errMsg}）` : '';
+      throw Object.assign(
+        new Error(
+          `${options.taskLabel}過程連線中斷或逾時${detail}。已取得的逐字稿仍保留，可直接重試 LLM 處理。`,
+        ),
+        { transient: true, code: 'network_timeout', cause: networkError },
+      );
+    }
+
+    if (!response) {
+      throw new Error(`${options.taskLabel}失敗：未收到伺服器回應。`);
+    }
+
+    const raw = response.raw;
+    if (response.status >= 200 && response.status < 300) {
+      let payload: unknown;
+      try {
+        payload = raw ? JSON.parse(raw) : null;
+      } catch {
+        throw new Error('LLM 回傳格式不是有效的 JSON。');
+      }
+      const content = extractChatContent(payload);
+      try {
+        assertCompleteChatResponse(payload);
+      } catch (reason) {
+        if (
+          options.taskLabel === '重點整理' &&
+          (payload as { choices?: { finish_reason?: string }[] })?.choices?.[0]
+            ?.finish_reason !== 'content_filter'
+        ) {
+          throw Object.assign(reason as Error, { partialContent: content });
+        }
+        throw reason;
+      }
+      if (!content) {
+        throw Object.assign(
+          new Error('LLM 已回應，但沒有找到可讀取的整理內容。'),
+          { contentUnusable: true },
+        );
+      }
+      return content;
+    }
+
+    const message = extractErrorMessage(
+      raw,
+      `IAI 回傳 HTTP ${response.status}`,
+    );
+    if (isBudgetExceededMessage(`${message}\n${raw}`)) {
+      throw Object.assign(
+        new Error(
+          'iAI API 額度已用完（budget_exceeded），不是模型未回應。請到高科 iAI 後台提高或重設額度後，再使用下方按鈕續跑；已完成的逐字稿與分段會保留。',
+        ),
+        { status: response.status, code: 'budget_exceeded' },
+      );
+    }
+    if (response.status === 401) {
+      throw Object.assign(
+        new Error(`${options.taskLabel}失敗（HTTP 401）：${message}`),
+        { status: 401, code: 'auth_error' },
+      );
+    }
+    if (response.status === 429) {
+      options.onRateLimit?.();
+    }
+
+    const retryable =
+      (isRetryableChatStatus(response.status) ||
+        isTransientNetworkErrorMessage(message)) &&
+      !/連線結束/.test(message);
+
+    if (attempt >= maxAttempts - 1 || !retryable) {
+      throw Object.assign(new Error(`${options.taskLabel}失敗：${message}`), {
+        status: response.status,
+        transient: retryable,
+        code: response.status === 429 ? 'rate_limit' : undefined,
+      });
+    }
+
+    const delayMs = retryDelayMs(response.retryAfter, attempt);
+    const reason: ChatRetryWaitContext['reason'] = isModelLoadingMessage(
+      message,
+    )
+      ? 'loading'
+      : response.status === 429
+        ? 'rate_limit'
+        : response.status === 504 ||
+            response.status === 524 ||
+            response.status === 408
+          ? 'timeout'
+          : 'busy';
+    await wait({
+      attempt,
+      maxAttempts,
+      delayMs,
+      reason,
+      status: response.status,
+      message,
+    });
+  }
+  throw new Error('模型重試次數已用完。');
 }
 
 export function retryDelayMs(retryAfter: string | null, attempt: number) {
@@ -415,7 +643,11 @@ function convertFencedLatexBlocks(value: string) {
     );
     const allProseText =
       bodyLines.length > 0 &&
-      bodyLines.every((l) => /\\text\{[^}]+\}/.test(l) && !/\\(?:frac|int|sum|sqrt|partial|infty)\b/.test(l));
+      bodyLines.every(
+        (l) =>
+          /\\text\{[^}]+\}/.test(l) &&
+          !/\\(?:frac|int|sum|sqrt|partial|infty)\b/.test(l),
+      );
     if (allProseText) {
       for (const l of bodyLines) {
         const texts = [...l.matchAll(/\\text\{([^}]*)\}/g)]
@@ -492,7 +724,10 @@ function convertFencedLatexBlocks(value: string) {
 
 function cleanProseLine(line: string) {
   let s = line
-    .replace(/\x09(?=ext\b|frac\b|heta\b|au\b|imes\b|o\b|riangle\b|herefore\b)/g, '\\t')
+    .replace(
+      /\x09(?=ext\b|frac\b|heta\b|au\b|imes\b|o\b|riangle\b|herefore\b)/g,
+      '\\t',
+    )
     .replace(/\x0c(?=rac\b|orall\b)/g, '\\f')
     .replace(/\x08(?=egin\b|eta\b|ar\b|inom\b|ig\b|matrix\b|oxed\b)/g, '\\b')
     .replace(/\x0d(?=ight\b|ightarrow\b|ho\b|angle\b|brace\b)/g, '\\r')
@@ -538,13 +773,22 @@ function cleanProseLine(line: string) {
 
   s = s
     .replace(/^\s*\\item\s+/, '- ')
-    .replace(/^erromagnetic interference\b/i, '- 電磁干擾 Electromagnetic Interference')
+    .replace(
+      /^erromagnetic interference\b/i,
+      '- 電磁干擾 Electromagnetic Interference',
+    )
     .replace(/^fault\s+注入測試/i, '- 故障注入測試（Fault Injection）')
     .replace(/^or\s+(?=[\u4e00-\u9fffA-Za-z*])/i, '- ')
-    .replace(/`?(?:1300F103|1000F13)DataS(?:hip|heet)`?/gi, 'STM32F103 Datasheet')
+    .replace(
+      /`?(?:1300F103|1000F13)DataS(?:hip|heet)`?/gi,
+      'STM32F103 Datasheet',
+    )
     .replace(/此段落經校正後[^。\n]*[。]?/g, '')
     .replace(/講師說「[^」]*perlible[^」]*」，意指\s*/g, '')
-    .replace(/「Performer\s+line\s+plus\s+DACO」等營銷詞彙/gi, '晶片系列行銷名稱')
+    .replace(
+      /「Performer\s+line\s+plus\s+DACO」等營銷詞彙/gi,
+      '晶片系列行銷名稱',
+    )
     .replace(/\bIMT\s*控制器/g, 'INT 中斷控制器');
 
   // Apply ASR typo restoration and meta-annotation cleanup outside inline code spans
@@ -565,14 +809,23 @@ function cleanProseLine(line: string) {
             .replace(/硬體清楚/g, '硬體清除')
             .replace(/中斷空能器/g, '中斷控制器')
             .replace(/中算控制器|為公字器|一般用的通知器/g, '微控制器')
-            .replace(/1300F103DataS(?:hip|heet)|1000F13DataS(?:hip|heet)/gi, 'STM32F103 Datasheet')
+            .replace(
+              /1300F103DataS(?:hip|heet)|1000F13DataS(?:hip|heet)/gi,
+              'STM32F103 Datasheet',
+            )
             .replace(/DataShip/g, 'Datasheet')
-            .replace(/Extranal\s+Intrush|Extranal\s+Interrupt/gi, 'External Interrupt')
+            .replace(
+              /Extranal\s+Intrush|Extranal\s+Interrupt/gi,
+              'External Interrupt',
+            )
             .replace(/Risk[-‑]5/gi, 'RISC-V')
             .replace(/中段(?=服務|訊號|機|向量|浮沉|來源|請求|控制)/g, '中斷')
             .replace(/通斷|動斷|middle斷/g, '中斷')
             .replace(/押位劃分/g, '位元劃分')
-            .replace(/「牽套」\s*\(nesting\)\s*或\s*「巢壯」|「牽套」|「巢壯」|巢壯/g, '巢狀')
+            .replace(
+              /「牽套」\s*\(nesting\)\s*或\s*「巢壯」|「牽套」|「巢壯」|巢壯/g,
+              '巢狀',
+            )
             .replace(/老師特別提鐘/g, '老師特別提醒')
             .replace(/Powerline\s+Documentation/gi, 'Powerline Communication')
             .replace(/Intercept\s+Return/gi, 'Interrupt Return')
@@ -581,7 +834,10 @@ function cleanProseLine(line: string) {
             .replace(/weekend\s*介面/gi, '週邊介面')
             .replace(/Transations/g, 'Transactions')
             .replace(/週邊數量\s*varied/gi, '週邊數量不同')
-            .replace(/(?:Performer\s+Line\s+Plus\s+DACO\s*[（(])?cnyf313?xx[)）]?(?:\s*系列)?/gi, 'STM32F103 系列')
+            .replace(
+              /(?:Performer\s+Line\s+Plus\s+DACO\s*[（(])?cnyf313?xx[)）]?(?:\s*系列)?/gi,
+              'STM32F103 系列',
+            )
             .replace(/TN32\s*[、,，/]\s*(?=STM32)/g, '')
             .replace(/TN32F40F40/gi, 'STM32F407')
             .replace(/TN32F1032/gi, 'STM32F103')
@@ -628,9 +884,8 @@ function cleanProseLine(line: string) {
     s = `${prefix.replace(/[*+•]/, '-')}**${lhs.trim()}**：${rhs.trim()}${tail ? ' ' + tail.trim() : ''}`;
   } else if (!/^\s*\$\$\s*$/.test(s)) {
     // Convert inline display math `$$ ... $$` embedded inside prose/bullets into inline math `$...$`
-    s = s.replace(
-      /\$\$\s*([^$\n]+?)\s*\$\$/g,
-      (full, tex: string) => (s.trim() === full.trim() ? full : `$${tex.trim()}$`),
+    s = s.replace(/\$\$\s*([^$\n]+?)\s*\$\$/g, (full, tex: string) =>
+      s.trim() === full.trim() ? full : `$${tex.trim()}$`,
     );
   }
 
@@ -719,20 +974,22 @@ export function normalizeNotesMarkdown(value: string) {
         line = cleanProseLine(line);
         if (!line.trim()) return [''];
       }
-      const expanded = (!mathOpen ? line.split('\n') : [line]).map((subLine) => {
-        const singleLineDisplay =
-          !mathOpen && subLine.match(/^\s*\$\$\s*(.+?)\s*\$\$\s*$/);
-        if (singleLineDisplay)
-          return '$$\n' + unescapeCommands(singleLineDisplay[1]) + '\n$$';
-        const normalized = mathOpen
-          ? unescapeCommands(subLine)
-          : subLine.replace(
-              /(\${1,2})(.+?)\1/g,
-              (_whole, delimiter, math) =>
-                delimiter + unescapeCommands(math) + delimiter,
-            );
-        return normalized.replace(/^#\s+/, '## ');
-      });
+      const expanded = (!mathOpen ? line.split('\n') : [line]).map(
+        (subLine) => {
+          const singleLineDisplay =
+            !mathOpen && subLine.match(/^\s*\$\$\s*(.+?)\s*\$\$\s*$/);
+          if (singleLineDisplay)
+            return '$$\n' + unescapeCommands(singleLineDisplay[1]) + '\n$$';
+          const normalized = mathOpen
+            ? unescapeCommands(subLine)
+            : subLine.replace(
+                /(\${1,2})(.+?)\1/g,
+                (_whole, delimiter, math) =>
+                  delimiter + unescapeCommands(math) + delimiter,
+              );
+          return normalized.replace(/^#\s+/, '## ');
+        },
+      );
       return expanded;
     });
 
@@ -769,10 +1026,7 @@ export function normalizeNotesMarkdown(value: string) {
     }
     if (trimmed.startsWith('|') && trimmed.endsWith('|')) {
       const countPipes = (s: string) =>
-        s
-          .replace(/\\\|/g, '')
-          .split('|')
-          .slice(1, -1).length;
+        s.replace(/\\\|/g, '').split('|').slice(1, -1).length;
       if (!tableCols) {
         tableCols = countPipes(trimmed);
       } else if (countPipes(trimmed) < tableCols && trimmed.includes('\\|')) {
@@ -815,7 +1069,9 @@ export function normalizeNotesMarkdown(value: string) {
           h1 &&
           h2 &&
           (h1 === h2 ||
-            (h1.length >= 4 && h2.length >= 4 && (h1.endsWith(h2.slice(2)) || h2.endsWith(h1.slice(2)))))
+            (h1.length >= 4 &&
+              h2.length >= 4 &&
+              (h1.endsWith(h2.slice(2)) || h2.endsWith(h1.slice(2)))))
         ) {
           continue;
         }
@@ -918,17 +1174,32 @@ export function enforceSourceGrounding(
   const isUnitSourced = (unit: string, num?: string) => {
     const u = unit.toLowerCase();
     if (/^(?:kb|mb|gb|tb|bytes?)$/.test(u)) {
-      if (num && !new RegExp(num + '\\s*(?:kb|mb|gb|tb|bytes?)', 'i').test(combinedSource))
+      if (
+        num &&
+        !new RegExp(num + '\\s*(?:kb|mb|gb|tb|bytes?)', 'i').test(
+          combinedSource,
+        )
+      )
         return false;
       return /\b(?:kb|mb|gb|tb|bytes?)\b|位元組/i.test(combinedSource);
     }
     if (/^(?:mhz|ghz|khz|hz)$/.test(u)) {
-      if (num && !new RegExp(num + '\\s*(?:mhz|ghz|khz|hz|赫茲)', 'i').test(combinedSource))
+      if (
+        num &&
+        !new RegExp(num + '\\s*(?:mhz|ghz|khz|hz|赫茲)', 'i').test(
+          combinedSource,
+        )
+      )
         return false;
       return /\b(?:mhz|ghz|khz|hz)\b|赫茲/i.test(combinedSource);
     }
     if (/^(?:kbps|mbps|gbps)$/.test(u)) {
-      if (num && !new RegExp(num + '\\s*(?:kbps|mbps|gbps|bps)', 'i').test(combinedSource))
+      if (
+        num &&
+        !new RegExp(num + '\\s*(?:kbps|mbps|gbps|bps)', 'i').test(
+          combinedSource,
+        )
+      )
         return false;
       return /\b(?:kbps|mbps|gbps|bps|baud)\b|鮑率|資料率/i.test(
         combinedSource,
@@ -959,8 +1230,7 @@ export function enforceSourceGrounding(
     },
     {
       test: /阿坪公司|Aping\s*Corp|Apejin|KOC\s*機[臺台]|KOC\s*Machine|Argynone|Dragonard|風險投資視角|投資標準|投資標的/i,
-      sourceCheck:
-        /阿坪公司|Aping|KOC\s*機|Argynone|Dragonard|風險投資/i,
+      sourceCheck: /阿坪公司|Aping|KOC\s*機|Argynone|Dragonard|風險投資/i,
     },
     {
       test: /\b(?:RS-485|IEC\s*61131-3|MSP430)\b|三相四線/i,
@@ -1068,11 +1338,11 @@ export function enforceSourceGrounding(
     }
     if (!/Cortex-M0/i.test(combinedSource)) {
       line = line
-        .replace(/Cortex-M0\+?等低階\s*ARM\s*核心/gi, '入門級 ARM Cortex-M 核心')
         .replace(
-          /[（(][^）)]*(?:M0\/M4|ARMv[678]-M)[^）)]*[）)]/gi,
-          '',
-        );
+          /Cortex-M0\+?等低階\s*ARM\s*核心/gi,
+          '入門級 ARM Cortex-M 核心',
+        )
+        .replace(/[（(][^）)]*(?:M0\/M4|ARMv[678]-M)[^）)]*[）)]/gi, '');
     }
 
     // Strip parentheticals containing unsourced hex literals 0x...
@@ -1116,9 +1386,7 @@ export function enforceSourceGrounding(
         line
           .slice(prefix.length, line.indexOf(explanation))
           .match(/\d+(?:\.\d+)?/g) ?? [];
-      if (
-        nums.some((n) => !isNumberSourced(n) || !isUnitSourced(unit, n))
-      ) {
+      if (nums.some((n) => !isNumberSourced(n) || !isUnitSourced(unit, n))) {
         line = `${prefix}${explanation.trim()}${punct || '。'}`;
       }
     }
@@ -1204,7 +1472,10 @@ export function enforceSourceGrounding(
     cleanedOut.push(out[i]);
   }
 
-  return cleanedOut.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return cleanedOut
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 export function assertReadableNotes(value: string) {

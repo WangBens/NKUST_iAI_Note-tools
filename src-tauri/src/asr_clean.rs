@@ -1,5 +1,7 @@
+use crate::zh_convert::to_traditional_chinese;
 use regex::Regex;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::sync::OnceLock;
 
 fn has_meaningful_char(s: &str) -> bool {
@@ -139,6 +141,175 @@ pub fn merge_transcript_segments(segments: &[String]) -> String {
     }
 
     clean_transcript_repetition(&merged)
+}
+
+fn is_cjk(c: char) -> bool {
+    ('\u{4E00}'..='\u{9FFF}').contains(&c)
+}
+
+/// Unifies Simplified→Traditional Chinese (zh-TW) and restores readable Chinese
+/// punctuation on long unpunctuated ASR paragraphs (1:1 mirror of `lib/study-text.ts`).
+pub fn normalize_transcript_punctuation(value: &str) -> String {
+    let trad = to_traditional_chinese(value);
+    static RE_COMMA: OnceLock<Regex> = OnceLock::new();
+    static RE_SEMI: OnceLock<Regex> = OnceLock::new();
+    static RE_Q: OnceLock<Regex> = OnceLock::new();
+    static RE_EXCL: OnceLock<Regex> = OnceLock::new();
+    static RE_COLON: OnceLock<Regex> = OnceLock::new();
+    static RE_CJK_SPACE: OnceLock<Regex> = OnceLock::new();
+
+    let re_comma = RE_COMMA.get_or_init(|| Regex::new(r"([\u4e00-\u9fff])\s*,\s*").unwrap());
+    let re_semi = RE_SEMI.get_or_init(|| Regex::new(r"([\u4e00-\u9fff])\s*;\s*").unwrap());
+    let re_q = RE_Q.get_or_init(|| Regex::new(r"([\u4e00-\u9fff])\s*\?\s*").unwrap());
+    let re_excl = RE_EXCL.get_or_init(|| Regex::new(r"([\u4e00-\u9fff])\s*!\s*").unwrap());
+    let re_colon = RE_COLON.get_or_init(|| Regex::new(r"([\u4e00-\u9fff])\s*:\s*").unwrap());
+    let re_cjk_space =
+        RE_CJK_SPACE.get_or_init(|| Regex::new(r"([\u4e00-\u9fff])[ \t]+([\u4e00-\u9fff])").unwrap());
+
+    let mut fence: Option<(char, usize)> = None;
+    let mut out_lines = Vec::new();
+    for line in trad.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let ch = trimmed.chars().next().unwrap();
+            let count = trimmed.chars().take_while(|&c| c == ch).count();
+            match fence {
+                None => fence = Some((ch, count)),
+                Some((fc, flen)) if fc == ch && count >= flen => fence = None,
+                _ => {}
+            }
+            out_lines.push(line.to_string());
+            continue;
+        }
+        if fence.is_some() {
+            out_lines.push(line.to_string());
+            continue;
+        }
+
+        let s = re_comma.replace_all(line, "${1}，");
+        let s = re_semi.replace_all(&s, "${1}；");
+        let s = re_q.replace_all(&s, "${1}？");
+        let s = re_excl.replace_all(&s, "${1}！");
+        let mut s = re_colon.replace_all(&s, "${1}：").to_string();
+
+        let cjk_count = s.chars().filter(|&c| is_cjk(c)).count();
+        let has_punct = s
+            .chars()
+            .any(|c| matches!(c, '。' | '！' | '？' | '.' | '!' | '?' | '；' | ';' | '，' | ','));
+
+        if cjk_count >= 24 && !has_punct {
+            s = re_cjk_space.replace_all(&s, "${1}，${2}").trim().to_string();
+            if !s.chars().any(|c| matches!(c, '，' | '。' | '！' | '？')) && cjk_count >= 36 {
+                for marker in [
+                    "另外", "以及", "但是", "不過", "因為", "所以", "例如", "接著", "然後", "同時",
+                    "包含", "並且",
+                ] {
+                    if let Some(pos) = s.find(marker) {
+                        if s[..pos].chars().count() >= 8 {
+                            s.insert(pos, '，');
+                        }
+                    }
+                }
+            }
+            if !s.chars().any(|c| matches!(c, '，' | '。' | '！' | '？')) && cjk_count >= 36 {
+                let mut chunked = String::with_capacity(s.len() + 16);
+                let mut run = 0usize;
+                let total_chars = s.chars().count();
+                for (idx, ch) in s.chars().enumerate() {
+                    chunked.push(ch);
+                    if is_cjk(ch) {
+                        run += 1;
+                        if run >= 32 && total_chars.saturating_sub(idx + 1) >= 10 {
+                            chunked.push('，');
+                            run = 0;
+                        }
+                    }
+                }
+                s = chunked;
+            }
+            if !s
+                .chars()
+                .last()
+                .map(|c| matches!(c, '。' | '！' | '？' | '.' | '!' | '?'))
+                .unwrap_or(false)
+            {
+                s.push('。');
+            }
+        }
+        out_lines.push(s);
+    }
+
+    out_lines.join("\n").trim().to_string()
+}
+
+/// Builds a concise Traditional Chinese + punctuation ASR `initial_prompt` (<= 150 tokens).
+pub fn build_asr_initial_prompt(domain: &str, terms: &[String], course_hint: &str) -> String {
+    let hint_trad = to_traditional_chinese(course_hint.trim());
+    let domain_trad = to_traditional_chinese(domain.trim());
+
+    let hint_terms: Vec<String> = hint_trad
+        .split(|c: char| matches!(c, '，' | ',' | '、' | '/' | '／' | ';' | '；') || c.is_whitespace())
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.chars().count() >= 2)
+        .collect();
+
+    let resolved_domain = if !domain_trad.is_empty() {
+        domain_trad
+    } else if let Some(first) = hint_terms.first() {
+        first.clone()
+    } else {
+        "大學課程".to_string()
+    };
+
+    let mut seen = HashSet::new();
+    let mut merged_terms: Vec<String> = Vec::new();
+    for term in hint_terms
+        .into_iter()
+        .chain(terms.iter().map(|t| to_traditional_chinese(t.trim())))
+    {
+        let len = term.chars().count();
+        if len < 2 || len > 28 {
+            continue;
+        }
+        let key = term.to_ascii_lowercase();
+        if seen.insert(key) {
+            merged_terms.push(term);
+            if merged_terms.len() >= 20 {
+                break;
+            }
+        }
+    }
+
+    let prefix = if resolved_domain.contains("課程") {
+        format!("以下是{resolved_domain}錄音，請使用繁體中文與完整標點符號。")
+    } else {
+        format!("以下是大學{resolved_domain}課程錄音，請使用繁體中文與完整標點符號。")
+    };
+
+    if merged_terms.is_empty() {
+        return prefix.chars().take(180).collect();
+    }
+
+    let mut chosen: Vec<String> = Vec::new();
+    for term in merged_terms {
+        let mut candidate = format!("{prefix}常見術語：");
+        if !chosen.is_empty() {
+            candidate.push_str(&chosen.join("、"));
+            candidate.push('、');
+        }
+        candidate.push_str(&term);
+        candidate.push('。');
+        if candidate.chars().count() > 170 {
+            break;
+        }
+        chosen.push(term);
+    }
+
+    if chosen.is_empty() {
+        prefix
+    } else {
+        format!("{prefix}常見術語：{}。", chosen.join("、"))
+    }
 }
 
 /// Extracts transcript text from common OpenAI / NKUST iAI response JSON shapes.
@@ -295,5 +466,32 @@ mod tests {
             "Error: budget_exceeded for team key"
         ));
         assert!(!is_budget_exceeded_message("HTTP 503 service loading"));
+    }
+
+    #[test]
+    fn normalizes_simplified_unpunctuated_asr_transcript_identically_to_web() {
+        let raw = "大家好今天我们要来介绍工程数学第一堂导论课程内容包含拉普拉斯转换和傅立叶级数以及常微分方程";
+        let out = normalize_transcript_punctuation(raw);
+        assert!(out.contains("工程數學"));
+        assert!(out.contains("轉換"));
+        assert!(out.contains("傅立葉級數"));
+        assert!(out.ends_with('。'));
+        assert!(out.contains('，'));
+    }
+
+    #[test]
+    fn builds_initial_prompt_within_150_tokens_and_prioritizes_user_hint() {
+        let terms: Vec<String> = vec![
+            "Laplace", "Fourier", "ODE", "國科會", "ChatGPT", "線性代數", "偏微分方程",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let prompt = build_asr_initial_prompt("工程数学", &terms, "工程數學導論");
+        assert!(prompt.contains("工程數學"));
+        assert!(prompt.contains("繁體中文"));
+        assert!(prompt.contains("Laplace"));
+        assert!(prompt.contains("工程數學導論"));
+        assert!(prompt.chars().count() <= 170);
     }
 }

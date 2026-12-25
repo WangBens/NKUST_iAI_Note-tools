@@ -45,10 +45,10 @@ jobs:
           node-version: "22"
 
       - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Rust Cargo Cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./src-tauri -> target"
 
@@ -76,7 +76,7 @@ jobs:
 
       - name: Setup MSYS2 for Windows Audio-Only FFmpeg
         if: matrix.platform == 'win'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
         with:
           msystem: MINGW64
           update: true
@@ -92,7 +92,7 @@ jobs:
 
       - name: Cache Audio-Only FFmpeg Sidecar
         id: cache-ffmpeg
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: src-tauri/binaries/ffmpeg-${{ matrix.target_triple }}${{ matrix.ffmpeg_ext }}
           key: ffmpeg-audio-only-7.1.1-${{ matrix.target_triple }}-v1
@@ -118,12 +118,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
-            pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
-          else
-            echo "::warning::TAURI_SIGNING_PRIVATE_KEY is not set; building installers without updater .sig artifacts."
-            pnpm tauri build
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY Secret is required for release builds to keep the Tauri auto-update signing chain intact."
+            exit 1
           fi
+          pnpm tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
       - name: Upload Desktop & Updater Artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -260,15 +259,17 @@ jobs:
           {
             echo "## 知音筆記｜NKUST iAI Note Tools 跨平台桌面（Tauri v2）與 Android 版 APP"
             echo ""
-            echo "### ✨ 本版更新（$RELEASE_TAG）"
+            echo "### ✨ 本版更新（${RELEASE_TAG}）"
             if [ -s /tmp/changelog-section.md ]; then cat /tmp/changelog-section.md; else echo "（本版未提供 CHANGELOG 說明）"; fi
             echo ""
-            echo "### 📦 跨平台安裝包下載"
-            echo "- **Windows (x64)**：下載 `*-setup.exe`（Tauri v2 極致輕量安裝版）"
-            echo "- **macOS (Apple Silicon arm64)**：下載 `*.dmg`"
-            echo "- **Linux (x64)**：下載 `*.AppImage`（通用免安裝）或 `*.deb`"
-            echo "- **Android 手機**：下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk` 直接安裝"
-            echo "- **完整性與更新驗證**：隨附 `SHA256SUMS.txt` 與 Tauri minisign 簽章檔（`latest.json`）。"
+            cat << 'EOF'
+### 📦 跨平台安裝包下載
+- **Windows (x64)**：下載 `*-setup.exe`（Tauri v2 極致輕量安裝版，約 5 MB）
+- **macOS (Apple Silicon arm64)**：下載 `*.dmg`（約 7 MB）
+- **Linux (x64)**：下載 `*.deb`（約 6 MB）或 `*.AppImage`（含 WebKitGTK 通用免安裝）
+- **Android 手機**：下載 `NKUST-iAI-Note-Tools-x.x.x-android.apk` 直接安裝
+- **完整性與更新驗證**：隨附 `SHA256SUMS.txt` 與 Tauri minisign 簽章檔（`latest.json`）。
+EOF
           } > /tmp/release-notes.md
           cat /tmp/release-notes.md
 

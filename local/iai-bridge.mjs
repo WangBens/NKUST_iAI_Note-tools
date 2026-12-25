@@ -15,6 +15,10 @@ import {
   mergeTranscriptSegments,
   redactApiSecrets,
 } from "../lib/iai-workflow.ts";
+import {
+  buildAsrInitialPrompt,
+  normalizeTranscriptPunctuation,
+} from "../lib/study-text.ts";
 
 const ffmpegPath = process.env.FFMPEG_BIN || ffmpegStatic;
 
@@ -448,7 +452,71 @@ function wait(milliseconds, signal) {
   });
 }
 
-async function transcribePart(partPath, authorization, signal, onRetry) {
+async function sampleDomainInitialPrompt(
+  firstSegmentText,
+  courseHint,
+  promptModel,
+  authorization,
+  signal,
+) {
+  const sample = String(firstSegmentText || "").trim().slice(0, 1500);
+  const fallback = buildAsrInitialPrompt({ courseHint });
+  if (!sample) return fallback;
+
+  const model = promptModel || "Furen-omni";
+  const hintLine = courseHint ? `\n使用者提供的課程／關鍵字提示：${courseHint}` : "";
+  const body = JSON.stringify({
+    model,
+    temperature: 0.1,
+    max_tokens: 256,
+    chat_template_kwargs: { enable_thinking: false },
+    messages: [
+      {
+        role: "system",
+        content:
+          '你是課程領域與核心術語取樣器。根據前 2-3 分鐘課堂逐字稿，判斷「學科領域」與 15-20 個最常出現或最可能出現的中英文核心術語（含正確英文拼法）。只回傳純 JSON：{"domain":"學科名稱","terms":["術語1","術語2",...]}，不輸出其他文字。',
+      },
+      {
+        role: "user",
+        content: `請分析以下前導課堂逐字稿並輸出學科領域與 15-20 個核心術語 JSON：${hintLine}\n\n${sample}`,
+      },
+    ],
+  });
+
+  try {
+    const upstream = await requestChatResponse(IAI_CHAT_URL, {
+      authorization,
+      body,
+      timeoutMs: 20_000,
+      maxBytes: 256 * 1024,
+    });
+    if (!upstream.ok || !upstream.body) return fallback;
+    const payload = JSON.parse(upstream.body);
+    const rawContent = String(payload?.choices?.[0]?.message?.content ?? "")
+      .replace(/<think>[\s\S]*?<\/think>/gi, "")
+      .replace(/^```(?:json)?\s*\n?|\n?```\s*$/gi, "")
+      .trim();
+    if (!rawContent) return fallback;
+    const parsed = JSON.parse(rawContent);
+    const domain = typeof parsed?.domain === "string" ? parsed.domain : "";
+    const terms = Array.isArray(parsed?.terms)
+      ? parsed.terms.map((t) => String(t ?? "")).filter(Boolean)
+      : [];
+    if (!domain && !terms.length) return fallback;
+    return buildAsrInitialPrompt({ domain, terms, courseHint });
+  } catch {
+    if (signal?.aborted) throw abortError();
+    return fallback;
+  }
+}
+
+async function transcribePart(
+  partPath,
+  authorization,
+  signal,
+  onRetry,
+  initialPrompt = "",
+) {
   const bytes = await readFile(partPath);
   for (let attempt = 0; attempt < REMOTE_ATTEMPTS; attempt += 1) {
     const form = new FormData();
@@ -459,6 +527,9 @@ async function transcribePart(partPath, authorization, signal, onRetry) {
     form.append("model", "Asr");
     form.append("response_format", "json");
     form.append("language", "zh");
+    if (initialPrompt && initialPrompt.trim()) {
+      form.append("prompt", initialPrompt.trim());
+    }
 
     let response;
     try {
@@ -533,6 +604,16 @@ async function handleTranscription(request, response, origin) {
       headers: { "content-type": contentType },
     }).formData();
     const audio = form.get("file");
+    const rawCourseHint = form.get("course_hint");
+    const courseHint =
+      typeof rawCourseHint === "string"
+        ? rawCourseHint.trim().slice(0, 200)
+        : "";
+    const rawPromptModel = form.get("prompt_model");
+    const promptModel =
+      typeof rawPromptModel === "string"
+        ? rawPromptModel.trim().slice(0, 64)
+        : "";
     if (!(audio instanceof File) || audio.size === 0) {
       const error = new Error("沒有收到有效錄音檔。");
       error.status = 400;
@@ -583,6 +664,10 @@ async function handleTranscription(request, response, origin) {
       message: `轉碼完成，將逐段送往高科 iAI（共 ${segments.length} 段）。`,
     });
     const transcripts = [];
+    let activePrompt = courseHint
+      ? buildAsrInitialPrompt({ courseHint })
+      : "請使用繁體中文與完整中文標點符號輸出課堂逐字稿。";
+
     for (let index = 0; index < segments.length; index += 1) {
       sendEvent(response, {
         type: "progress",
@@ -605,8 +690,10 @@ async function handleTranscription(request, response, origin) {
             total: segments.length,
             message: `第 ${index + 1} 段收到 HTTP ${status}，正在等待後重試（第 ${attempt} 次）。`,
           }),
+        activePrompt,
       );
-      transcripts.push(cleanTranscriptRepetition(text));
+      const cleanedSeg = cleanTranscriptRepetition(text);
+      transcripts.push(cleanedSeg);
       process.stdout.write(
         `IAI segment ${index + 1}/${segments.length} completed.\n`,
       );
@@ -618,9 +705,30 @@ async function handleTranscription(request, response, origin) {
         total: segments.length,
         message: `IAI 已回傳第 ${index + 1}/${segments.length} 段逐字稿。`,
       });
+
+      // After segment 0, sample discipline + 15-20 core terms once to guide remaining ASR segments
+      if (index === 0 && segments.length > 1) {
+        sendEvent(response, {
+          type: "progress",
+          stage: "sampling",
+          percent: 18 + Math.round((1 / segments.length) * 72),
+          current: 1,
+          total: segments.length,
+          message: "正在依第 1 段內容辨識學科領域與核心術語，強化後續轉錄精準度…",
+        });
+        activePrompt = await sampleDomainInitialPrompt(
+          cleanedSeg,
+          courseHint,
+          promptModel,
+          authorization,
+          controller.signal,
+        );
+      }
     }
 
-    const cleanedTranscript = mergeTranscriptSegments(transcripts);
+    const cleanedTranscript = normalizeTranscriptPunctuation(
+      mergeTranscriptSegments(transcripts),
+    );
     sendEvent(response, {
       type: "result",
       text: cleanedTranscript,
@@ -629,6 +737,8 @@ async function handleTranscription(request, response, origin) {
         segments: segments.length,
         segment_seconds: SEGMENT_SECONDS,
         repetition_cleanup: true,
+        traditional_normalized: true,
+        initial_prompt_used: Boolean(activePrompt),
       },
     });
     response.end();
@@ -706,7 +816,7 @@ const isDirectRun =
   import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/"));
 
 if (isDirectRun) {
-  startBridgeServer().then(({ server }) => {
+  void startBridgeServer().then(({ server }) => {
     for (const signal of ["SIGINT", "SIGTERM"]) {
       process.on(signal, () => server.close(() => process.exit(0)));
     }

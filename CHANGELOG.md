@@ -2,6 +2,18 @@
 
 每次發布新版前，在最上方新增一節，標題格式 `## vX.Y.Z`，release 說明會自動帶入該節內容。
 
+## v2.0.1
+
+- **AI 筆記管線三階段重構與逐字稿品質升級**：
+  - 雙端 Bridge（Web `local/iai-bridge.mjs` + 桌面 Rust `src-tauri/src/bridge.rs`）導入前導取樣，自動以第 1 段音檔辨識學科領域與 15–20 個核心術語組成 ≤ 150 tokens 繁體中文 `initial_prompt` 餵給後續分段，並於步驟 4 提供選填「課程名稱／關鍵字」輸入框。
+  - 補齊階段一並行「逐字稿諧音修復、標點補全與繁體中文統一」，同步將 `opencc-js/cn2t` 繁簡映射移植至 Rust（`src-tauri/src/zh_convert.rs`），確保 Web 與桌面端匯出的逐字稿皆為繁體中文且具完整標點。
+  - 重構階段二為自適應結構化 JSON 講義輸出（導論課自動省略無關考題與總整理表，禁止「其他補充說明」「非謬誤」「非虛構」與反推杜撰英文全名，無法判斷僅標註 `（原音待確認）`），並加入階段三輕量終端術語檢核。
+- **Tauri 安全加固與 CI/CD 修正**：
+  - `src-tauri/tauri.conf.json` 補上嚴格 CSP 白名單；`src-tauri/capabilities/default.json` 移除前端任意 `ffmpeg` shell 執行權限，改以 Rust 受控 Tauri command（硬編碼參數 + 路徑遍歷與副檔名白名單檢查）；強化 Markdown 連結協定防 XSS。
+  - `.github/workflows/release-desktop.yml` 全數釘死 40 碼 Actions Commit SHA、缺少簽章金鑰改為直接中止失敗、並以單引號 heredoc 修復 Release Notes 反引號吃檔名問題。
+- **前端 UI/UX 優化**：步驟 3、4 底部主要按鈕固定（`position: sticky; bottom: 0`）；結果頁目錄改為固定側欄並修正捲動偏移；進度條細分為 6 個真實子步驟並顯示已耗時與預估剩餘時間；首頁復原檔選擇器全面中文化。
+- **清理殘留 Electron 與文件同步**：移除 `electron/` 目錄與 `package.json` 內殘留 `electron-builder` 設定、改寫 `tests/updater.test.mjs` 驗證 Tauri v2 `latest.json` 與安全設定、中英文 README 同步實際安裝包大小（Windows ~5.09 MB、macOS ~7.22 MB、Linux deb ~6.01 MB、AppImage ~85.8 MB、APK ~174 KB）。
+
 ## v2.0.0
 
 - **桌面端架構全面遷移至 Tauri v2**：移除 Electron、Chromium 與內嵌 Node.js Runtime，改用系統原生 WebView 搭配純 Rust 後端（`axum` + `tokio` + `reqwest`）

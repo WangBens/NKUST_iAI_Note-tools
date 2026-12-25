@@ -1,4 +1,11 @@
-import { Children, isValidElement, useMemo, useState, type ReactNode } from 'react';
+import {
+  Children,
+  isValidElement,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -21,13 +28,15 @@ type MdastNode = {
   children?: MdastNode[];
 };
 
-const TOC_COLLAPSE_THRESHOLD = 6;
+const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|#)/i;
+
+function isSafeHref(href?: string): boolean {
+  if (!href) return false;
+  return SAFE_HREF_RE.test(href.trim());
+}
 
 function normalizeHeadingKey(text: string): string {
-  return text
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
+  return text.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 function toHeadingSlug(text: string, fallbackIndex: number): string {
@@ -94,7 +103,6 @@ function extractH2Headings(markdown: string): TocItem[] {
     };
     visit(tree);
   } catch {
-    // Fallback if markdown AST parsing fails unexpectedly
     let fence: string | null = null;
     for (const rawLine of markdown.split(/\r?\n/)) {
       const fenceMatch = rawLine.match(/^\s{0,3}(`{3,}|~{3,})/);
@@ -128,10 +136,11 @@ function extractH2Headings(markdown: string): TocItem[] {
 
 export function StudyMarkdown({ markdown }: { markdown: string }) {
   const headings = useMemo(() => extractH2Headings(markdown), [markdown]);
-  const [tocExpanded, setTocExpanded] = useState(false);
+  const [activeId, setActiveId] = useState<string>('');
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
-  // Build per-render ID queues keyed by normalized heading text so special
-  // Markdown formatting (bold, inline code, links, math) always matches the TOC.
+  // Per-render ID queues keyed by normalized heading text so formatted headings
+  // always map deterministically to their TOC entry.
   const idQueues = new Map<string, string[]>();
   for (const item of headings) {
     const list = idQueues.get(item.key);
@@ -140,83 +149,91 @@ export function StudyMarkdown({ markdown }: { markdown: string }) {
   }
   let fallbackIndex = 0;
 
-  const canCollapse = headings.length > TOC_COLLAPSE_THRESHOLD;
+  const scrollToHeading = (id: string) => {
+    setActiveId(id);
+    const target = document.getElementById(id);
+    const container = bodyRef.current;
+    if (!target) return;
+    if (container && container.contains(target)) {
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const offsetTop =
+        targetRect.top - containerRect.top + container.scrollTop - 16;
+      container.scrollTo({
+        top: Math.max(0, offsetTop),
+        behavior: 'smooth',
+      });
+    } else {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
   return (
-    <article className="markdown-preview">
+    <div
+      className={`md-reader-layout${headings.length >= 2 ? ' has-toc' : ''}`}
+    >
       {headings.length >= 2 && (
-        <nav className="md-toc" aria-label="講義目錄跳轉">
+        <aside className="md-toc-sidebar" aria-label="講義目錄跳轉">
           <div className="md-toc-head">
-            <span className="md-toc-label">
-              目錄跳轉（共 {headings.length} 節）
-            </span>
-            {canCollapse && (
-              <button
-                type="button"
-                className="md-toc-toggle"
-                aria-expanded={tocExpanded}
-                onClick={() => setTocExpanded((prev) => !prev)}
-              >
-                {tocExpanded ? '收合目錄' : '展開全部'}
-              </button>
-            )}
+            <span className="md-toc-label">目錄跳轉（{headings.length}）</span>
           </div>
-          <div
-            className={`md-toc-links${canCollapse && !tocExpanded ? ' is-clamped' : ''}`}
-          >
+          <nav className="md-toc-list">
             {headings.map((item) => (
               <a
                 key={item.id}
                 href={`#${item.id}`}
-                className="md-toc-chip"
+                className={`md-toc-link${activeId === item.id ? ' is-active' : ''}`}
                 onClick={(event) => {
                   event.preventDefault();
-                  document
-                    .getElementById(item.id)
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  scrollToHeading(item.id);
                 }}
               >
                 {item.text}
               </a>
             ))}
-          </div>
-        </nav>
+          </nav>
+        </aside>
       )}
-      <Markdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { trust: false, strict: 'warn' }]]}
-        skipHtml
-        components={{
-          h2: ({ children }) => {
-            const plain = extractReactText(children);
-            const key = normalizeHeadingKey(plain);
-            const queue = idQueues.get(key);
-            const id =
-              queue && queue.length > 0
-                ? queue.shift()!
-                : `note-${toHeadingSlug(plain, fallbackIndex++)}`;
-            return (
-              <h2 id={id} className="md-section-anchor">
-                {children}
-              </h2>
-            );
-          },
-          table: ({ children }) => (
-            <div className="md-table-scroll">
-              <table>{children}</table>
-            </div>
-          ),
-          a: ({ children, href }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ),
-          // Model output must not cause third-party asset requests.
-          img: ({ alt }) => <span>{alt}</span>,
-        }}
-      >
-        {markdown}
-      </Markdown>
-    </article>
+      <article ref={bodyRef} className="markdown-preview md-reader-body">
+        <Markdown
+          remarkPlugins={[remarkGfm, remarkMath]}
+          rehypePlugins={[[rehypeKatex, { trust: false, strict: 'warn' }]]}
+          skipHtml
+          components={{
+            h2: ({ children }) => {
+              const plain = extractReactText(children);
+              const key = normalizeHeadingKey(plain);
+              const queue = idQueues.get(key);
+              const id =
+                queue && queue.length > 0
+                  ? queue.shift()!
+                  : `note-${toHeadingSlug(plain, fallbackIndex++)}`;
+              return (
+                <h2 id={id} className="md-section-anchor">
+                  {children}
+                </h2>
+              );
+            },
+            table: ({ children }) => (
+              <div className="md-table-scroll">
+                <table>{children}</table>
+              </div>
+            ),
+            a: ({ children, href }) =>
+              isSafeHref(href) ? (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {children}
+                </a>
+              ) : (
+                <span>{children}</span>
+              ),
+            // Model output must not cause third-party asset requests or raw HTML injection.
+            img: ({ alt }) => <span>{alt}</span>,
+          }}
+        >
+          {markdown}
+        </Markdown>
+      </article>
+    </div>
   );
 }

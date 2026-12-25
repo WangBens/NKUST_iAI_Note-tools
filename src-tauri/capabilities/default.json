@@ -1,22 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default desktop capabilities for NKUST iAI Note Tools",
+  "description": "Least-privilege desktop capabilities for NKUST iAI Note Tools (arbitrary shell/ffmpeg execution removed)",
   "windows": ["main"],
   "permissions": [
     "core:default",
     "dialog:default",
     "updater:default",
-    "shell:allow-open",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "binaries/ffmpeg",
-          "sidecar": true,
-          "args": true
-        }
-      ]
-    }
+    "shell:allow-open"
   ]
 }

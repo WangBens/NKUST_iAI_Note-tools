@@ -4,9 +4,16 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import {
   summarizeDirectStudyNotes,
+  auditNoteTerminology,
+  extractTermPairs,
   DIRECT_NOTES_VERSION,
   MAX_DIRECT_TRANSCRIPT_CHARS,
 } from '../lib/direct-study.ts';
+import { correctStudyTranscript } from '../lib/study-notes.ts';
+import {
+  buildAsrInitialPrompt,
+  normalizeTranscriptPunctuation,
+} from '../lib/study-text.ts';
 import {
   hasCompleteStudyNotes,
   composeCompleteNotes,
@@ -390,5 +397,158 @@ test('direct mode separates <system_rules> and <lecture_transcript> and safely r
   await assertNotesMath(md);
   assert.match(md, /\\frac\{\\partial M\}\{\\partial y\}/);
   assert.match(md, /\\begin\{aligned\}/);
+});
+
+test('regression: Engineering Math intro pipeline repairs ASR homophones, blocks rule leaks/fabricated acronyms, and omits canned intro exams', async () => {
+  const rawSimplifiedNoPunct =
+    '大家好欢迎来到工程数学第一堂导论课这学期我们会陆续介绍Languas转换和Fullier分析以及一阶GLT方程另外系上也会申请服科会计划同学们写程式除错可以善用GDP等AI工具但考试不能作弊今天只是课程介绍不会考计算题';
+
+  // Verify initial_prompt builder respects <= 150 tokens and prioritizes user courseHint
+  const initialPrompt = buildAsrInitialPrompt({
+    domain: '工程数学',
+    terms: ['Laplace', 'Fourier', 'ODE', '國科會', 'ChatGPT', '微分方程'],
+    courseHint: '工程數學導論',
+  });
+  assert.match(initialPrompt, /工程數學/);
+  assert.match(initialPrompt, /Laplace/);
+  assert.match(initialPrompt, /繁體中文/);
+  assert.ok(initialPrompt.length <= 170, 'initial_prompt must stay compact (<= 150 tokens)');
+
+  // Stage 1: Homophone repair + punctuation + Traditional Chinese
+  const corrCache = { signature: 'engmath-intro', parts: [] };
+  let corrCalls = 0;
+  const stage1Chat = async (messages) => {
+    corrCalls += 1;
+    if (corrCalls === 1) {
+      return [
+        '- Languas → 拉普拉斯（Laplace）',
+        '- Fullier → 傅立葉（Fourier）',
+        '- GLT → 常微分方程（ODE）',
+        '- 服科會 → 國科會',
+        '- GDP → ChatGPT',
+      ].join('\n');
+    }
+    assert.match(messages[0].content, /Languas→Laplace/);
+    return '大家好，歡迎來到工程數學第一堂導論課。這學期我們會陸續介紹 Laplace 轉換、Fourier 分析以及一階 ODE 方程；另外系上也會申請國科會計畫，同學們寫程式除錯可以善用 ChatGPT 等 AI 工具，但考試不能作弊，今天只是課程介紹不會考計算題。';
+  };
+
+  const repairedTranscript = await correctStudyTranscript(
+    rawSimplifiedNoPunct,
+    stage1Chat,
+    corrCache,
+    undefined,
+    '工程數學導論.m4a',
+  );
+
+  // Stage 1 assertions: Traditional Chinese, punctuated, all 5 known homophones repaired
+  assert.match(repairedTranscript, /工程數學/);
+  assert.doesNotMatch(repairedTranscript, /欢迎|导论|这学期|转换|程式除错/);
+  assert.match(repairedTranscript, /[，。]/);
+  assert.match(repairedTranscript, /Laplace/);
+  assert.match(repairedTranscript, /Fourier/);
+  assert.match(repairedTranscript, /ODE/);
+  assert.match(repairedTranscript, /國科會/);
+  assert.match(repairedTranscript, /ChatGPT/);
+
+  // Exported transcript must preserve Traditional Chinese and punctuation
+  const exportedTranscriptMd = buildMarkdown({
+    filename: '工程數學導論.m4a',
+    transcript: repairedTranscript,
+    model: 'Furen-std',
+    generatedAt: '2026-12-25',
+  });
+  assert.match(exportedTranscriptMd, /歡迎來到工程數學第一堂導論課。/);
+
+  // Stage 2 + Stage 3: Adaptive structured JSON for intro lecture + terminal terminology audit
+  const summaryCache = { signature: 'engmath-intro-sum', drafts: [], parts: [], merges: {} };
+  let stage2Call = 0;
+  const stage2And3Chat = async (messages) => {
+    stage2Call += 1;
+    if (stage2Call === 1) {
+      // Simulate model returning structured JSON for intro course WITH one fabricated acronym
+      // and a rogue defense phrase so we verify both adaptive omission and Stage 3 audit!
+      return JSON.stringify({
+        courseType: 'intro',
+        overview:
+          '本堂為工程數學導論課，介紹本學期課程大綱（Laplace 轉換、Fourier 分析與 ODE）及修課規範。**核心主線：建立本學期工程數學學習藍圖與合理運用 AI 輔助工具的原則。**',
+        readingOrder: ['了解本學期三大核心單元', '確認課程規範與 AI 輔助原則'],
+        corePillars: ['Laplace 轉換與 Fourier 分析', '一階常微分方程 ODE'],
+        glossary: [
+          { zh: '拉普拉斯轉換', en: 'Laplace Transform', note: '本學期將學習的積分轉換工具' },
+          { zh: '傅立葉分析', en: 'Fourier Analysis', note: '本學期將學習的頻域分析方法' },
+        ],
+        chapters: [
+          {
+            title: '學期課程大綱與研究資源',
+            body: '本學期預計依序講授 Laplace 轉換、Fourier 分析與一階 ODE。\n\n- 系上同步推動國科會相關計畫。\n- 寫程式除錯可善用 ChatGPT 等 AI 工具，並留意某未明確詞彙 XYZ (Xeno Yield Zone) 的用法。\n- 補充（非謬誤）：嚴格遵守規定。',
+          },
+          {
+            title: '其他補充說明',
+            body: '本段不該出現在最終筆記中（非虛構，General Deductive Process）。',
+          },
+        ],
+        summaryTable: [{ topic: '罐頭表', content: '導論課不應強塞', when: '不應出現' }],
+        pitfalls: [{ title: '不應出現', detail: '導論課沒有解題失分點' }],
+        examQuestions: [
+          {
+            category: '計算/實作題',
+            question: '導論課不該強塞的矛盾計算題',
+            answer: '不應出現',
+          },
+        ],
+        selfChecks: ['我能說出本學期工程數學的三個主要學習單元。'],
+      });
+    }
+    // Stage 3 lightweight terminology audit call
+    assert.match(messages[0].content, /學術術語核對員/);
+    return JSON.stringify({
+      suspects: [
+        {
+          match: 'XYZ (Xeno Yield Zone)',
+          baseTerm: 'XYZ',
+          reason: '自創不存在之英文全名',
+        },
+      ],
+    });
+  };
+
+  const notes = await summarizeDirectStudyNotes(
+    repairedTranscript,
+    stage2And3Chat,
+    summaryCache,
+    {
+      rawText: repairedTranscript,
+      filename: '工程數學導論.m4a',
+      courseHint: '工程數學導論',
+      verifyTerminology: true,
+    },
+  );
+
+  // Verify Stage 2 + Stage 3 assertions
+  assert.equal(stage2Call, 2, 'Expected Stage 2 generation + Stage 3 lightweight term audit');
+  assert.doesNotMatch(notes, /非謬誤|非虛構|General Deductive Process|其他補充說明/);
+  assert.doesNotMatch(notes, /Xeno Yield Zone/);
+  assert.match(notes, /XYZ（原音待確認）/);
+  // Intro course must NOT force-inject canned summary tables or contradictory exam questions
+  assert.doesNotMatch(notes, /^## 老師可能會考的考題$/m);
+  assert.doesNotMatch(notes, /^## 總整理表$/m);
+  assert.doesNotMatch(notes, /^## 常見失分點與迷思$/m);
+  assert.match(notes, /## 學期課程大綱與研究資源/);
+  assert.match(notes, /## 考前自我檢查/);
+
+  // Verify extractTermPairs + auditNoteTerminology standalone
+  const pairs = extractTermPairs('使用 GDP (General Deductive Process) 與 ODE (Ordinary Differential Equation)。');
+  assert.ok(pairs.some((p) => p.baseTerm === 'GDP'));
+  const audited = await auditNoteTerminology(
+    '本段誤寫 GDP (General Deductive Process) 應回退。',
+    async () => '{"suspects":[]}',
+  );
+  assert.doesNotMatch(audited, /General Deductive Process/);
+  assert.match(audited, /GDP（原音待確認）/);
+
+  // Verify normalizeTranscriptPunctuation handles zero-punctuation Simplified text cleanly
+  const normalizedFallback = normalizeTranscriptPunctuation(rawSimplifiedNoPunct);
+  assert.match(normalizedFallback, /工程數學/);
+  assert.match(normalizedFallback, /[，。]/);
 });
 

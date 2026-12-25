@@ -98,12 +98,14 @@ type BridgeState = 'checking' | 'ready' | 'error';
 type Phase =
   | 'idle'
   | 'uploading'
+  | 'sampling'
   | 'transcribing'
   | 'waiting'
   | 'correcting'
   | 'summarizing'
   | 'reviewing'
   | 'merging'
+  | 'verifying'
   | 'done'
   | 'error'
   | 'cancelled';
@@ -111,7 +113,7 @@ type FailedStage = 'transcription' | 'correction' | 'summary' | null;
 type StatusMessage = { title: string; detail: string };
 type BridgeEvent = {
   type?: 'progress' | 'result' | 'error';
-  stage?: 'preparing' | 'transcribing' | 'waiting';
+  stage?: 'preparing' | 'sampling' | 'transcribing' | 'waiting';
   percent?: number;
   message?: string;
   text?: string;
@@ -173,7 +175,10 @@ export default function Home() {
   const [isDragging, setIsDragging] = useState(false);
   const [mode, setMode] = useState<OutputMode>('summary');
   const [model, setModel] = useState('Furen-std');
+  const [courseHint, setCourseHint] = useState('');
   const [customPrompt, setCustomPrompt] = useState('');
+  const [recoveryFileName, setRecoveryFileName] = useState('');
+  const recoveryInputRef = useRef<HTMLInputElement | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [status, setStatus] = useState<StatusMessage>({
     title: '準備開始',
@@ -539,18 +544,21 @@ export default function Home() {
   const handleBridgeProgress = (event: BridgeEvent) => {
     const sourcePercent = Math.max(0, Math.min(100, event.percent ?? 0));
     setProgress((current) =>
-      Math.max(current, 12 + Math.round(sourcePercent * 0.47)),
+      Math.max(current, 12 + Math.round(sourcePercent * 0.44)),
     );
     if (event.stage === 'waiting') setPhase('waiting');
+    else if (event.stage === 'sampling') setPhase('sampling');
     else if (event.stage === 'transcribing') setPhase('transcribing');
     else setPhase('uploading');
     setStatus({
       title:
         event.stage === 'waiting'
           ? 'IAI 暫時忙碌，準備重試'
-          : event.stage === 'transcribing'
-            ? 'Asr 正在產生逐字稿'
-            : '正在準備錄音',
+          : event.stage === 'sampling'
+            ? '正在進行學科領域與術語取樣'
+            : event.stage === 'transcribing'
+              ? 'Asr 正在進行語音轉錄'
+              : '正在處理與分段音檔',
       detail: event.message ?? '正在等待高科 iAI 回傳實際處理結果。',
     });
   };
@@ -644,6 +652,10 @@ export default function Home() {
         form.append('file', selectedFile);
         form.append('model', 'Asr');
         form.append('response_format', 'json');
+        if (courseHint.trim()) {
+          form.append('course_hint', courseHint.trim());
+        }
+        form.append('prompt_model', 'Furen-omni');
         xhr.send(form);
       },
     );
@@ -901,15 +913,16 @@ export default function Home() {
         saveCheckpoint(rawTranscriptRef.current || text);
         setPhase('correcting');
         setProgress(
-          60 +
+          56 +
             Math.round(
-              ((current - 0.8) / total) * (mode === 'summary' ? 14 : 35),
+              ((current - 0.5) / Math.max(1, total)) *
+                (mode === 'summary' ? 18 : 40),
             ),
         );
         setStatus({
-          title: `${model} 正在校正第 ${current}/${total} 段逐字稿`,
+          title: `逐字稿校對與繁體轉換（第 ${current}/${total} 段）`,
           detail:
-            '依相鄰語境校正繁體中文與英文術語，保留原始數字、條件與公式。',
+            '正在並行補全標點、統一繁體中文並依學科脈絡修復中英諧音錯字。',
         });
       },
       file?.name,
@@ -949,25 +962,33 @@ export default function Home() {
         rawText,
         filename: file?.name,
         preference: customPrompt.trim(),
+        courseHint: courseHint.trim(),
+        verifyTerminology: true,
         onCheckpoint: () => saveCheckpoint(text),
         onProgress: (stage, current, total) => {
           setPhase(stage);
           setProgress(
-            stage === 'merging'
-              ? 92
-              : total === 1
-                ? 72
-                : 65 + Math.round(((current - 0.5) / total) * 24),
+            stage === 'verifying'
+              ? 94
+              : stage === 'merging'
+                ? 90
+                : total === 1
+                  ? 76
+                  : 75 + Math.round(((current - 0.5) / total) * 14),
           );
           setStatus({
             title:
-              stage === 'merging'
-                ? `${model} 正在統整為唯一一份完整講義`
-                : total === 1
-                  ? `${model} 正在一次整理整份逐字稿重點（已關閉思考模式）`
-                  : `${model} 正在整理第 ${current}/${total} 大段重點（已關閉思考模式）`,
+              stage === 'verifying'
+                ? '正在執行輕量終端術語檢核'
+                : stage === 'merging'
+                  ? `${model} 正在統整為唯一一份完整講義`
+                  : total === 1
+                    ? `${model} 正在生成自適應學習講義`
+                    : `${model} 正在生成第 ${current}/${total} 大段講義`,
             detail:
-              '已關閉思考模式，模型正在整理完整講義，通常約需 1～4 分鐘（視錄音長度與 iAI 尖峰負載而定），請勿關閉此分頁。',
+              stage === 'verifying'
+                ? '正在掃描文中括號縮寫與英文全名，攔截可疑自創譯名。'
+                : '已關閉思考模式，依課程性質自適應組裝結構化講義，通常約需 1～3 分鐘，請勿關閉此分頁。',
           });
         },
       },
@@ -1101,21 +1122,25 @@ export default function Home() {
       setTranscript(rawText);
       rawTranscriptRef.current = rawText;
       saveCheckpoint(rawText);
-      setProgress(59);
+      setProgress(56);
+
+      // Stage 1: ALWAYS run homophone repair, punctuation & Traditional Chinese unification
+      // so both Stage 2 notes and exported transcripts use clean punctuated zh-TW text.
+      currentStage = 'correction';
+      const correctedText = await correctTranscript(rawText, controller.signal);
+      setTranscript(correctedText);
+      saveCheckpoint(correctedText);
+
       if (mode === 'transcript') {
-        currentStage = 'correction';
-        const correctedText = await correctTranscript(
-          rawText,
-          controller.signal,
-        );
-        setTranscript(correctedText);
-        saveCheckpoint(correctedText);
         finishDocument(correctedText);
         return;
       }
+
+      // Stage 2 & 3: Adaptive structured handout generation + lightweight terminology audit
       currentStage = 'summary';
-      const notes = await summarizeTranscript(rawText, controller.signal);
-      finishDocument(rawText, notes);
+      setProgress(74);
+      const notes = await summarizeTranscript(correctedText, controller.signal);
+      finishDocument(correctedText, notes);
     } catch (reason) {
       handleFailure(reason, currentStage);
     } finally {
@@ -1399,17 +1424,19 @@ export default function Home() {
                   </Button>
                 </div>
               )}
-              <label
-                className="size-note"
-                style={{ display: 'block', marginTop: 16 }}
-              >
-                載入復原檔（不會立即呼叫 IAI）
+              <div className="recovery-picker">
+                <span className="size-note">
+                  載入復原檔（不會立即呼叫 IAI）
+                </span>
                 <input
+                  ref={recoveryInputRef}
+                  className="sr-only"
                   type="file"
                   accept=".json,application/json"
                   onChange={async (event) => {
                     const candidate = event.target.files?.[0];
                     if (!candidate) return;
+                    setRecoveryFileName(candidate.name);
                     try {
                       if (candidate.size > 4 * 1024 * 1024)
                         throw new Error('復原檔超過 4 MB');
@@ -1421,7 +1448,20 @@ export default function Home() {
                     event.target.value = '';
                   }}
                 />
-              </label>
+                <div className="recovery-picker-row">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => recoveryInputRef.current?.click()}
+                  >
+                    選擇復原檔（.json）
+                  </Button>
+                  <span className="recovery-file-name">
+                    {recoveryFileName || '尚未選擇檔案'}
+                  </span>
+                </div>
+              </div>
               {saveWarning && <p className="size-note">{saveWarning}</p>}
             </div>
           )}
@@ -1667,9 +1707,11 @@ export default function Home() {
                   </div>
                 </div>
               </div>
-              <Button className="main-action" onClick={() => goTo(4)}>
-                下一步 <ArrowRight size={18} />
-              </Button>
+              <div className="step-sticky-actions">
+                <Button className="main-action" onClick={() => goTo(4)}>
+                  下一步 <ArrowRight size={18} />
+                </Button>
+              </div>
             </div>
           )}
 
@@ -1682,8 +1724,20 @@ export default function Home() {
               <p className="step-kicker">步驟 4 / 6</p>
               <h2>還有特別要求嗎？</h2>
               <p className="step-lead">
-                可選填。例如指定筆記結構、特別保留公式，或用高中生能理解的方式說明。
+                可選填課程關鍵字協助 ASR 辨識專有名詞，或填寫額外筆記整理偏好。
               </p>
+              <div className="field-stack">
+                <label htmlFor="course-hint">
+                  課程名稱／關鍵字 <span>選填（未填將自動取樣）</span>
+                </label>
+                <Input
+                  id="course-hint"
+                  value={courseHint}
+                  maxLength={200}
+                  onChange={(event) => setCourseHint(event.target.value)}
+                  placeholder="例如：工程數學、Laplace、Fourier、ODE、國科會"
+                />
+              </div>
               <div className="field-stack prompt-field">
                 <label htmlFor="custom-prompt">
                   額外提示詞 <span>選填</span>
@@ -1733,19 +1787,21 @@ export default function Home() {
                 Key／錄音）。共用裝置請勿勾選。
               </label>
               {saveWarning && <p className="size-note">{saveWarning}</p>}
-              <Button
-                className="main-action"
-                onClick={() => void runWorkflow()}
-              >
-                <UploadCloud size={18} />{' '}
-                {mode === 'summary'
-                  ? '上傳、校正並整理'
-                  : '上傳並產生校正逐字稿'}
-              </Button>
-              <p className="size-note">
-                開始後請保持頁面開啟；{MAX_FILE_MB} MB 長錄音上傳與 IAI
-                模型回傳都需要時間。
-              </p>
+              <div className="step-sticky-actions">
+                <Button
+                  className="main-action"
+                  onClick={() => void runWorkflow()}
+                >
+                  <UploadCloud size={18} />{' '}
+                  {mode === 'summary'
+                    ? '上傳、校正並整理'
+                    : '上傳並產生校正逐字稿'}
+                </Button>
+                <p className="size-note">
+                  開始後請保持頁面開啟；{MAX_FILE_MB} MB 長錄音上傳與 IAI
+                  模型回傳都需要時間。
+                </p>
+              </div>
             </div>
           )}
 
@@ -1793,11 +1849,40 @@ export default function Home() {
                 <div className="progress-meta">
                   <span>{Math.min(100, progress)}%</span>
                   <span>
-                    {['summarizing', 'reviewing', 'merging', 'waiting'].includes(
-                      phase,
-                    )
-                      ? `模型整理中（約需 1–4 分鐘）· 已等待 ${formatDuration(elapsedSeconds)}`
-                      : `已等待 ${formatDuration(elapsedSeconds)}`}
+                    {(() => {
+                      const phaseLabelMap: Record<Phase, string> = {
+                        idle: '準備中',
+                        uploading: '音檔處理',
+                        sampling: '學科取樣',
+                        transcribing: '語音轉錄',
+                        waiting: '等候重試',
+                        correcting: '逐字稿校對與繁體轉換',
+                        summarizing: '生成講義',
+                        reviewing: '講義校核',
+                        merging: '統整講義',
+                        verifying: '術語檢核',
+                        done: '已完成',
+                        error: '處理暫停',
+                        cancelled: '已取消',
+                      };
+                      const estRemain =
+                        busy && progress >= 10 && progress < 99 && elapsedSeconds >= 3
+                          ? Math.min(
+                              900,
+                              Math.max(
+                                5,
+                                Math.round(
+                                  (elapsedSeconds * (100 - progress)) / progress,
+                                ),
+                              ),
+                            )
+                          : null;
+                      return `${phaseLabelMap[phase]} · 已耗時 ${formatDuration(elapsedSeconds)}${
+                        estRemain !== null
+                          ? ` · 預估剩餘約 ${formatDuration(estRemain)}`
+                          : ''
+                      }`;
+                    })()}
                   </span>
                 </div>
                 <div className="lively-progress">
@@ -1806,25 +1891,34 @@ export default function Home() {
                   </span>
                 </div>
               </div>
-              <div className="phase-track">
-                {[
-                  ['uploading', '上傳'],
-                  ['transcribing', 'Asr 轉錄'],
-                  [
-                    'correcting',
-                    mode === 'summary' ? 'LLM 校正／整理' : 'LLM 校正',
-                  ],
-                  ['done', '完成'],
-                ].map(([phaseName, label], index) => {
+              <div className="phase-track phase-track-detailed">
+                {(mode === 'summary'
+                  ? [
+                      ['uploading', '音檔處理'],
+                      ['sampling', '學科取樣'],
+                      ['transcribing', '語音轉錄'],
+                      ['correcting', '逐字稿校對'],
+                      ['summarizing', '生成講義'],
+                      ['verifying', '術語檢核'],
+                    ]
+                  : [
+                      ['uploading', '音檔處理'],
+                      ['sampling', '學科取樣'],
+                      ['transcribing', '語音轉錄'],
+                      ['correcting', '繁體校對'],
+                    ]
+                ).map(([phaseName, label], index) => {
                   const rank: Record<string, number> = {
                     uploading: 0,
-                    transcribing: 1,
-                    waiting: transcript ? 2 : 1,
-                    correcting: 2,
-                    summarizing: 2,
-                    reviewing: 2,
-                    merging: 2,
-                    done: 3,
+                    sampling: 1,
+                    transcribing: 2,
+                    waiting: transcript ? 3 : 2,
+                    correcting: 3,
+                    summarizing: 4,
+                    reviewing: 4,
+                    merging: 4,
+                    verifying: 5,
+                    done: 6,
                   };
                   const currentRank = rank[phase] ?? -1;
                   return (

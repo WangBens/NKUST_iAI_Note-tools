@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { buildMarkdown } from '../lib/iai-workflow.ts';
 
 const MOCK_PORT = 4274;
 const BRIDGE_PORT = 4275;
@@ -135,4 +136,80 @@ test('LLM bridge sends heartbeat events while a slow model is working', async (c
   const events = (await response.text()).trim().split('\n').map((line) => JSON.parse(line));
   assert.ok(events.filter((event) => event.type === 'progress').length >= 2);
   assert.ok(events.some((event) => event.type === 'result' && event.payload?.choices));
+});
+
+test('bridge transcript export converts Simplified unpunctuated ASR output to punctuated Traditional Chinese', async (context) => {
+  const mockPort = MOCK_PORT + 20;
+  const bridgePort = BRIDGE_PORT + 20;
+  const simplifiedNoPunct =
+    '大家好今天我们要来介绍工程数学第一堂导论课程内容包含拉普拉斯转换和傅立叶级数以及常微分方程';
+
+  const mock = spawn(process.execPath, ['tests/mock-iai-server.mjs'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      MOCK_IAI_PORT: String(mockPort),
+      MOCK_ASR_TEXT: simplifiedNoPunct,
+    },
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  context.after(() => mock.kill('SIGKILL'));
+  await waitForLine(mock, /Mock IAI server listening/);
+
+  const bridge = spawn(
+    process.execPath,
+    ['--experimental-strip-types', 'local/iai-bridge.mjs'],
+    {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        IAI_BRIDGE_PORT: String(bridgePort),
+        IAI_ASR_URL: `http://127.0.0.1:${mockPort}/v1/audio/transcriptions`,
+        IAI_CHAT_URL: `http://127.0.0.1:${mockPort}/v1/chat/completions`,
+      },
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  context.after(() => bridge.kill('SIGKILL'));
+  await waitForLine(bridge, /IAI local audio bridge listening/);
+
+  const form = new FormData();
+  form.append('file', new File([makeSilentWav()], 'intro.wav', { type: 'audio/wav' }));
+  form.append('model', 'Asr');
+  form.append('course_hint', '工程數學導論');
+  const response = await fetch(
+    `http://127.0.0.1:${bridgePort}/v1/audio/transcriptions`,
+    {
+      method: 'POST',
+      headers: {
+        Origin: 'http://localhost:3000',
+        Authorization: 'Bearer test-valid-key',
+      },
+      body: form,
+    },
+  );
+  assert.equal(response.status, 200);
+  const events = (await response.text())
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  const result = events.find((e) => e.type === 'result');
+  assert.ok(result);
+  assert.equal(result.bridge.traditional_normalized, true);
+  assert.match(result.text, /工程數學/);
+  assert.match(result.text, /轉換/);
+  assert.match(result.text, /傅立葉級數/);
+  assert.doesNotMatch(result.text, /数学|转换|导论/);
+  assert.match(result.text, /[，。]/);
+
+  const exportedMd = buildMarkdown({
+    filename: 'intro.wav',
+    transcript: result.text,
+    model: 'Furen-std',
+    generatedAt: '2026-12-25',
+  });
+  assert.match(exportedMd, /工程數學/);
+  assert.match(exportedMd, /[，。]/);
 });

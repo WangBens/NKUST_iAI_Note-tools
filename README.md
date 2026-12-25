@@ -45,7 +45,7 @@
 
 ## ✨ 核心特色
 
-- **極致輕量原生桌面 App（Tauri v2 + Rust）**：自 `v2.0.0` 起移除 Chromium 與 Node.js Runtime，搭配僅含音訊編解碼器的精簡 FFmpeg Sidecar，免裝 Node.js / FFmpeg 即可開箱即用，單檔安裝包大幅縮減至約 **15–25 MB**。
+- **極致輕量原生桌面 App（Tauri v2 + Rust）**：自 `v2.0.0` 起移除 Chromium 與 Node.js Runtime，搭配僅含音訊編解碼器的精簡 FFmpeg Sidecar，免裝 Node.js / FFmpeg 即可開箱即用，單檔安裝包大幅瘦身（Windows 安裝版約 **5.09 MB**、macOS `.dmg` 約 **7.22 MB**、Linux `.deb` 約 **6.01 MB**、Linux `.AppImage` 約 **85.8 MB** 含 WebKitGTK、Android APK 約 **174 KB**）。
 - **百 MB 大檔自動分段轉碼與 ASR 清洗**：支援最高 **100 MB** 的 `MP3` / `M4A` / `WAV`，本機自動轉為單聲道 16 kHz / 32 kbps MP3（每 3 分鐘一段）送往高科 iAI `Asr`，並自動清除語音辨識跳針迴圈與切段邊界重疊。
 - **單次直出＋程式級防腦補講義引擎**：60,000 字元以內以單次請求直出五段式繁體中文 Markdown 講義，雙層鎖定關閉思考模式（`enable_thinking: false`）並透過來源數值錨定與短錄音防擴寫機制降低幻覺，保留正確英文術語與 LaTeX 公式。
 - **斷點復原與零重複扣款機制**：內建並發請求去重、長連線心跳保活與 **「下載復原檔（不含 API Key）」**，網路中斷時可從斷點續跑或零 Token 匯出已完成進度。
@@ -57,12 +57,12 @@
 
 > **從 `v1.x`（Electron）升級至 `v2.0.0`（Tauri v2）提醒**：因桌面自動更新器切換為 Tauri minisign 簽章機制，舊版 `v1.x` 使用者請手動下載安裝一次 `v2.0.0`，後續 `v2.x` 版本即可直接一鍵自動更新。
 
-| 平台 | 架構 / 類型 | 安裝檔格式 | 適用說明 | 下載 |
+| 平台 | 架構 / 類型 | 安裝檔格式 | 實測大小與適用說明 | 下載 |
 | --- | --- | --- | --- | --- |
-| **Windows** | 64-bit (`x64`) | `*-setup.exe` | 標準 NSIS 安裝程式，開箱即用（若遇 SmartScreen 請點「仍要執行」） | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
-| **macOS** | Apple Silicon (`arm64`) | `*.dmg` | 掛載後拖進「應用程式」（首次開啟若遇 Gatekeeper 請右鍵選「打開」） | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
-| **Linux** | 64-bit (`x64`) | `*.AppImage` / `*.deb` | `AppImage` 賦予 `chmod +x` 即可執行；Ubuntu/Debian 可用 `apt install` | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
-| **Android** | ARM64 / 通用 | `*-android.apk` | 採用固定正式簽章，日後新版可直接覆蓋升級不須重新安裝 | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **Windows** | 64-bit (`x64`) | `*-setup.exe` | **約 5.09 MB** · 標準 NSIS 安裝程式，開箱即用（若遇 SmartScreen 請點「仍要執行」） | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **macOS** | Apple Silicon (`arm64`) | `*.dmg` | **約 7.22 MB** · 掛載後拖進「應用程式」（首次開啟若遇 Gatekeeper 請右鍵選「打開」） | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **Linux** | 64-bit (`x64`) | `*.deb` / `*.AppImage` | `.deb` **約 6.01 MB**（`apt install`）；`.AppImage` **約 85.8 MB**（含 WebKitGTK 通用免安裝，`chmod +x` 即可執行） | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **Android** | ARM64 / 通用 | `*-android.apk` | **約 174 KB** · 採用固定正式簽章，日後新版可直接覆蓋升級不須重新安裝 | [前往下載](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
 | **自架網頁版** | Ubuntu / 區網 / iOS 瀏覽器 | 原始碼部署 | 完整保留 `vinext` + `local/` 三層服務架構，手機可「加入主畫面」使用 | [部署指南](#-進階部署與設定) |
 
 ---

@@ -45,7 +45,7 @@
 
 ## ✨ Key Features
 
-- **Ultra-Lightweight Native Desktop App (Tauri v2 + Rust)**: Starting in `v2.0.0`, Chromium and the embedded Node.js runtime are replaced by the OS native WebView, a pure Rust backend, and a stripped audio-only FFmpeg sidecar—zero Node.js or FFmpeg install required, cutting installer size down to **~15–25 MB**.
+- **Ultra-Lightweight Native Desktop App (Tauri v2 + Rust)**: Starting in `v2.0.0`, Chromium and the embedded Node.js runtime are replaced by the OS native WebView, a pure Rust backend, and a stripped audio-only FFmpeg sidecar—zero Node.js or FFmpeg install required, dramatically shrinking installers (Windows setup **~5.09 MB**, macOS `.dmg` **~7.22 MB**, Linux `.deb` **~6.01 MB**, Linux `.AppImage` **~85.8 MB** incl. WebKitGTK, Android APK **~174 KB**).
 - **100 MB Auto-Segmentation & ASR Cleanup**: Accepts `MP3`, `M4A`, and `WAV` up to **100 MB**, transcoding locally into mono 16 kHz / 32 kbps MP3 segments (3 min each) for NKUST iAI `Asr`, while stripping speech-recognition loops and boundary overlaps.
 - **Single-Shot Grounded Handout Engine**: Summarizes up to 60,000 characters in a single call with thinking mode disabled (`enable_thinking: false`), programmatic source-number grounding, short-audio conciseness guards, preserved English terminology, and validated KaTeX math.
 - **Checkpoint Recovery & Zero Wasted Quota**: Credential-isolated request deduplication, keep-alive heartbeats, and key-free **"Download Recovery File"** checkpoints let interrupted sessions resume without re-billing completed work.
@@ -57,12 +57,12 @@
 
 > **Upgrading from `v1.x` (Electron) to `v2.0.0` (Tauri v2)**: Because `v2.0.0` switches the updater from Electron SHA-256 verification to Tauri minisign (`latest.json`), `v1.x` users need to download and install `v2.0.0` manually once; all future `v2.x` releases will auto-update seamlessly.
 
-| Platform | Arch / Type | Format | Notes | Download |
+| Platform | Arch / Type | Format | Measured Size & Notes | Download |
 | --- | --- | --- | --- | --- |
-| **Windows** | 64-bit (`x64`) | `*-setup.exe` | Standard NSIS installer, ready out of the box (click "Run anyway" if SmartScreen prompts) | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
-| **macOS** | Apple Silicon (`arm64`) | `*.dmg` | Drag into Applications (right-click → Open on first launch if Gatekeeper prompts) | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
-| **Linux** | 64-bit (`x64`) | `*.AppImage` / `*.deb` | `chmod +x` to run AppImage directly, or install `.deb` via `apt` | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
-| **Android** | ARM64 / Universal | `*-android.apk` | Signed with a persistent release key for seamless in-place upgrades | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **Windows** | 64-bit (`x64`) | `*-setup.exe` | **~5.09 MB** · Standard NSIS installer, ready out of the box (click "Run anyway" if SmartScreen prompts) | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **macOS** | Apple Silicon (`arm64`) | `*.dmg` | **~7.22 MB** · Drag into Applications (right-click → Open on first launch if Gatekeeper prompts) | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **Linux** | 64-bit (`x64`) | `*.deb` / `*.AppImage` | `.deb` **~6.01 MB** (`apt install`); `.AppImage` **~85.8 MB** (includes WebKitGTK, `chmod +x` to run) | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
+| **Android** | ARM64 / Universal | `*-android.apk` | **~174 KB** · Signed with a persistent release key for seamless in-place upgrades | [Download](https://github.com/WangBens/NKUST_iAI_Note-tools/releases/latest) |
 | **Self-Hosted Web** | Ubuntu / LAN / Mobile Web | Source Deploy | Keeps the full `vinext` + `local/` 3-tier server stack; supports mobile "Add to Home Screen" | [Deploy Guide](#-advanced-deployment--configuration) |
 
 ---

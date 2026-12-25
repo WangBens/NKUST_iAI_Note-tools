@@ -1,6 +1,7 @@
 use crate::asr_clean::{
-    clean_transcript_repetition, extract_transcript, format_error_message,
-    is_budget_exceeded_message, merge_transcript_segments,
+    build_asr_initial_prompt, clean_transcript_repetition, extract_transcript,
+    format_error_message, is_budget_exceeded_message, merge_transcript_segments,
+    normalize_transcript_punctuation,
 };
 use crate::ffmpeg::{resolve_ffmpeg_binary, run_ffmpeg_segment, safe_extension, SEGMENT_SECONDS};
 use axum::body::Body;
@@ -588,6 +589,93 @@ fn retry_delay_ms(retry_after: Option<&str>, attempt: usize) -> u64 {
     (1500_u64 * (1_u64 << attempt)).min(12_000)
 }
 
+async fn sample_domain_initial_prompt(
+    state: &AppState,
+    first_segment_text: &str,
+    course_hint: &str,
+    prompt_model: &str,
+    authorization: &str,
+) -> String {
+    let fallback = build_asr_initial_prompt("", &[], course_hint);
+    let sample: String = first_segment_text.trim().chars().take(1500).collect();
+    if sample.is_empty() {
+        return fallback;
+    }
+
+    let model = if prompt_model.is_empty() {
+        "Furen-omni"
+    } else {
+        prompt_model
+    };
+    let hint_line = if course_hint.is_empty() {
+        String::new()
+    } else {
+        format!("\n使用者提供的課程／關鍵字提示：{course_hint}")
+    };
+
+    let body = json!({
+        "model": model,
+        "temperature": 0.1,
+        "max_tokens": 256,
+        "chat_template_kwargs": { "enable_thinking": false },
+        "messages": [
+            {
+                "role": "system",
+                "content": "你是課程領域與核心術語取樣器。根據前 2-3 分鐘課堂逐字稿，判斷「學科領域」與 15-20 個最常出現或最可能出現的中英文核心術語（含正確英文拼法）。只回傳純 JSON：{\"domain\":\"學科名稱\",\"terms\":[\"術語1\",\"術語2\"]}，不輸出其他文字。"
+            },
+            {
+                "role": "user",
+                "content": format!("請分析以下前導課堂逐字稿並輸出學科領域與 15-20 個核心術語 JSON：{hint_line}\n\n{sample}")
+            }
+        ]
+    });
+
+    let Ok(resp) = state
+        .http
+        .post(&state.config.chat_url)
+        .header(AUTHORIZATION, authorization)
+        .header(CONTENT_TYPE, "application/json")
+        .timeout(Duration::from_secs(20))
+        .json(&body)
+        .send()
+        .await
+    else {
+        return fallback;
+    };
+
+    if !resp.status().is_success() {
+        return fallback;
+    }
+    let Ok(payload) = resp.json::<Value>().await else {
+        return fallback;
+    };
+    let raw_content = payload["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .trim();
+    let cleaned = raw_content
+        .trim_start_matches("```json")
+        .trim_start_matches("```")
+        .trim_end_matches("```")
+        .trim();
+    let Ok(parsed) = serde_json::from_str::<Value>(cleaned) else {
+        return fallback;
+    };
+    let domain = parsed["domain"].as_str().unwrap_or("");
+    let terms: Vec<String> = parsed["terms"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if domain.is_empty() && terms.is_empty() {
+        return fallback;
+    }
+    build_asr_initial_prompt(domain, &terms, course_hint)
+}
+
 async fn transcribe_segment(
     state: &AppState,
     part_path: &PathBuf,
@@ -595,6 +683,7 @@ async fn transcribe_segment(
     tx: &mpsc::Sender<Result<Bytes, std::io::Error>>,
     index: usize,
     total: usize,
+    initial_prompt: &str,
 ) -> Result<String, String> {
     let bytes = tokio::fs::read(part_path)
         .await
@@ -610,11 +699,14 @@ async fn transcribe_segment(
             .file_name(file_name.clone())
             .mime_str("audio/mpeg")
             .map_err(|e| e.to_string())?;
-        let form = Form::new()
+        let mut form = Form::new()
             .part("file", part)
             .text("model", "Asr")
             .text("response_format", "json")
             .text("language", "zh");
+        if !initial_prompt.trim().is_empty() {
+            form = form.text("prompt", initial_prompt.trim().to_string());
+        }
 
         let resp = state
             .http
@@ -702,32 +794,46 @@ async fn handle_transcription(
 
     let mut file_name = String::from("audio.mp3");
     let mut audio_bytes: Option<Vec<u8>> = None;
+    let mut course_hint = String::new();
+    let mut prompt_model = String::new();
 
     while let Ok(Some(field)) = multipart.next_field().await {
-        if field.name() == Some("file") {
-            if let Some(name) = field.file_name() {
-                file_name = name.to_string();
-            }
-            match field.bytes().await {
-                Ok(data) => {
-                    if data.len() > MAX_AUDIO_BYTES {
+        match field.name() {
+            Some("file") => {
+                if let Some(name) = field.file_name() {
+                    file_name = name.to_string();
+                }
+                match field.bytes().await {
+                    Ok(data) => {
+                        if data.len() > MAX_AUDIO_BYTES {
+                            return json_with_cors(
+                                StatusCode::PAYLOAD_TOO_LARGE,
+                                &origin,
+                                json!({ "error": { "message": format!("單一錄音檔不可超過 {MAX_FILE_MB} MB。") } }),
+                            );
+                        }
+                        audio_bytes = Some(data.to_vec());
+                    }
+                    Err(_) => {
                         return json_with_cors(
-                            StatusCode::PAYLOAD_TOO_LARGE,
+                            StatusCode::BAD_REQUEST,
                             &origin,
-                            json!({ "error": { "message": format!("單一錄音檔不可超過 {MAX_FILE_MB} MB。") } }),
+                            json!({ "error": { "message": "讀取錄音檔失敗。" } }),
                         );
                     }
-                    audio_bytes = Some(data.to_vec());
-                    break;
-                }
-                Err(_) => {
-                    return json_with_cors(
-                        StatusCode::BAD_REQUEST,
-                        &origin,
-                        json!({ "error": { "message": "讀取錄音檔失敗。" } }),
-                    );
                 }
             }
+            Some("course_hint") => {
+                if let Ok(text) = field.text().await {
+                    course_hint = text.trim().chars().take(200).collect();
+                }
+            }
+            Some("prompt_model") => {
+                if let Ok(text) = field.text().await {
+                    prompt_model = text.trim().chars().take(64).collect();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -851,6 +957,12 @@ async fn handle_transcription(
             .await;
 
         let mut transcripts = Vec::with_capacity(total);
+        let mut active_prompt = if !course_hint.is_empty() {
+            build_asr_initial_prompt("", &[], &course_hint)
+        } else {
+            "請使用繁體中文與完整中文標點符號輸出課堂逐字稿。".to_string()
+        };
+
         for (index, seg_path) in segments.iter().enumerate() {
             let start_pct = 18 + ((index as f64 / total as f64) * 72.0).round() as u64;
             let _ = tx
@@ -864,9 +976,20 @@ async fn handle_transcription(
                 }))))
                 .await;
 
-            match transcribe_segment(&state, seg_path, &authorization, &tx, index, total).await {
+            match transcribe_segment(
+                &state,
+                seg_path,
+                &authorization,
+                &tx,
+                index,
+                total,
+                &active_prompt,
+            )
+            .await
+            {
                 Ok(text) => {
-                    transcripts.push(clean_transcript_repetition(&text));
+                    let cleaned_seg = clean_transcript_repetition(&text);
+                    transcripts.push(cleaned_seg.clone());
                     let done_pct =
                         18 + (((index + 1) as f64 / total as f64) * 72.0).round() as u64;
                     let _ = tx
@@ -879,6 +1002,27 @@ async fn handle_transcription(
                             "message": format!("IAI 已回傳第 {}/{total} 段逐字稿。", index + 1),
                         }))))
                         .await;
+
+                    if index == 0 && total > 1 {
+                        let _ = tx
+                            .send(Ok(ndjson_line(&json!({
+                                "type": "progress",
+                                "stage": "sampling",
+                                "percent": done_pct,
+                                "current": 1,
+                                "total": total,
+                                "message": "正在依第 1 段內容辨識學科領域與核心術語，強化後續轉錄精準度…",
+                            }))))
+                            .await;
+                        active_prompt = sample_domain_initial_prompt(
+                            &state,
+                            &cleaned_seg,
+                            &course_hint,
+                            &prompt_model,
+                            &authorization,
+                        )
+                        .await;
+                    }
                 }
                 Err(err) => {
                     let _ = tx
@@ -889,7 +1033,7 @@ async fn handle_transcription(
             }
         }
 
-        let merged = merge_transcript_segments(&transcripts);
+        let merged = normalize_transcript_punctuation(&merge_transcript_segments(&transcripts));
         let _ = tx
             .send(Ok(ndjson_line(&json!({
                 "type": "result",
@@ -899,6 +1043,8 @@ async fn handle_transcription(
                     "segments": total,
                     "segment_seconds": SEGMENT_SECONDS,
                     "repetition_cleanup": true,
+                    "traditional_normalized": true,
+                    "initial_prompt_used": !active_prompt.is_empty(),
                 },
             }))))
             .await;

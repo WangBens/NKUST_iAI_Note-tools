@@ -1,111 +1,119 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import {
-  compareSemver,
-  extractSha256Digest,
-  findChecksumsAsset,
-  isTrustedReleaseUrl,
-  parseSemver,
-  parseSha256Sums,
-  pickReleaseAsset,
-  verifySha256Hex,
-} from '../electron/updater-utils.mjs';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-test('parseSemver and compareSemver handle v-prefixed and plain semantic versions', () => {
-  assert.deepEqual(parseSemver('v1.2.0'), [1, 2, 0]);
-  assert.deepEqual(parseSemver('1.10.3-beta.1'), [1, 10, 3]);
-  assert.equal(compareSemver('v1.2.0', '1.1.0'), 1);
-  assert.equal(compareSemver('v1.1.0', '1.1.0'), 0);
-  assert.equal(compareSemver('v1.0.9', '1.1.0'), -1);
-  assert.equal(compareSemver('v2.0.0', '1.99.99'), 1);
+const TRUSTED_RELEASE_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
+
+function isTrustedReleaseUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl ?? ''));
+    return (
+      parsed.protocol === 'https:' &&
+      TRUSTED_RELEASE_HOSTS.has(parsed.hostname.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+}
+
+function validateTauriUpdaterManifest(manifest) {
+  if (!manifest || typeof manifest !== 'object') return false;
+  if (
+    typeof manifest.version !== 'string' ||
+    !/^\d+\.\d+\.\d+/.test(manifest.version)
+  ) {
+    return false;
+  }
+  if (!manifest.platforms || typeof manifest.platforms !== 'object')
+    return false;
+  const entries = Object.entries(manifest.platforms);
+  if (entries.length === 0) return false;
+  for (const [target, info] of entries) {
+    if (
+      !/^(?:windows-x86_64|darwin-aarch64|darwin-x86_64|linux-x86_64)$/.test(
+        target,
+      )
+    ) {
+      return false;
+    }
+    if (!info || typeof info !== 'object') return false;
+    if (
+      typeof info.signature !== 'string' ||
+      info.signature.trim().length < 20
+    ) {
+      return false;
+    }
+    if (!isTrustedReleaseUrl(info.url)) return false;
+  }
+  return true;
+}
+
+test('Tauri v2 updater configuration in tauri.conf.json has a valid pubkey, official endpoint, and strict CSP', () => {
+  const conf = JSON.parse(
+    readFileSync(join(process.cwd(), 'src-tauri', 'tauri.conf.json'), 'utf8'),
+  );
+  const updater = conf.plugins?.updater;
+  assert.ok(updater, 'plugins.updater must exist');
+  assert.ok(
+    typeof updater.pubkey === 'string' && updater.pubkey.trim().length > 40,
+    'Tauri updater pubkey must be configured',
+  );
+  assert.ok(
+    Array.isArray(updater.endpoints) &&
+      updater.endpoints.some(
+        (u) =>
+          isTrustedReleaseUrl(u) &&
+          u.endsWith('/releases/latest/download/latest.json'),
+      ),
+    'Tauri updater endpoint must point to official GitHub Releases latest.json over HTTPS',
+  );
+  assert.ok(
+    typeof conf.app?.security?.csp === 'string' &&
+      conf.app.security.csp.includes("script-src 'self'"),
+    'Tauri CSP must be explicitly configured (never null)',
+  );
 });
 
-test('pickReleaseAsset selects the right installer for Windows, macOS (arm64/x64), and Linux and rejects untrusted URLs', () => {
-  const assets = [
-    {
-      name: 'NKUST iAI Note Tools-1.2.0-win.zip',
-      browser_download_url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v1.2.0/win.zip',
+test('Tauri v2 latest.json manifest validator accepts signed official releases and rejects tampered/untrusted URLs', () => {
+  const validManifest = {
+    version: '2.0.1',
+    notes: 'Release v2.0.1',
+    pub_date: '2026-12-25T15:00:00.000Z',
+    platforms: {
+      'windows-x86_64': {
+        signature: 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmb3Igd2luZG93cw==',
+        url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v2.0.1/NKUST.iAI.Note.Tools_2.0.1_x64-setup.exe',
+      },
+      'darwin-aarch64': {
+        signature: 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmb3IgbWFjb3M=',
+        url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v2.0.1/NKUST.iAI.Note.Tools.app.tar.gz',
+      },
+      'linux-x86_64': {
+        signature: 'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmb3IgbGludXg=',
+        url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v2.0.1/NKUST.iAI.Note.Tools_2.0.1_amd64.AppImage',
+      },
     },
-    {
-      name: 'NKUST iAI Note Tools Setup 1.2.0.exe',
-      browser_download_url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v1.2.0/setup.exe',
-    },
-    {
-      name: 'NKUST iAI Note Tools-1.2.0-arm64.dmg',
-      browser_download_url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v1.2.0/arm64.dmg',
-    },
-    {
-      name: 'NKUST iAI Note Tools-1.2.0.dmg',
-      browser_download_url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v1.2.0/x64.dmg',
-    },
-    {
-      name: 'NKUST iAI Note Tools-1.2.0.AppImage',
-      browser_download_url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v1.2.0/app.AppImage',
-    },
-    {
-      name: 'nkust-iai-note-tools_1.2.0_amd64.deb',
-      browser_download_url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v1.2.0/app.deb',
-    },
-    {
-      name: 'evil Setup 1.2.0.exe',
-      browser_download_url: 'https://evil.example.com/setup.exe',
-    },
-  ];
+  };
+  assert.equal(validateTauriUpdaterManifest(validManifest), true);
 
-  assert.equal(
-    pickReleaseAsset(assets, 'win32', 'x64')?.name,
-    'NKUST iAI Note Tools Setup 1.2.0.exe',
-  );
-  assert.equal(
-    pickReleaseAsset(assets, 'darwin', 'arm64')?.name,
-    'NKUST iAI Note Tools-1.2.0-arm64.dmg',
-  );
-  assert.equal(
-    pickReleaseAsset(assets, 'darwin', 'x64')?.name,
-    'NKUST iAI Note Tools-1.2.0.dmg',
-  );
-  assert.equal(
-    pickReleaseAsset(assets, 'linux', 'x64')?.name,
-    'NKUST iAI Note Tools-1.2.0.AppImage',
-  );
-  assert.equal(pickReleaseAsset([], 'win32', 'x64'), null);
-  assert.equal(isTrustedReleaseUrl('https://github.com/WangBens/repo/releases/download/v1.0.0/app.exe'), true);
-  assert.equal(isTrustedReleaseUrl('https://objects.githubusercontent.com/file.exe'), true);
-  assert.equal(isTrustedReleaseUrl('http://github.com/insecure.exe'), false);
-  assert.equal(isTrustedReleaseUrl('https://evil.example.com/setup.exe'), false);
-});
+  // Reject missing signature
+  const missingSig = structuredClone(validManifest);
+  missingSig.platforms['windows-x86_64'].signature = '';
+  assert.equal(validateTauriUpdaterManifest(missingSig), false);
 
-test('SHA-256 digest extraction, SHA256SUMS parsing, and constant-time verification reject tampered downloads', () => {
-  const payload = Buffer.from('nkust-release-binary-payload');
-  const validHash = createHash('sha256').update(payload).digest('hex');
-  const tamperedHash = createHash('sha256').update('tampered').digest('hex');
+  // Reject untrusted HTTP or third-party host
+  const evilHost = structuredClone(validManifest);
+  evilHost.platforms['linux-x86_64'].url =
+    'https://evil.example.com/app.AppImage';
+  assert.equal(validateTauriUpdaterManifest(evilHost), false);
 
-  assert.equal(
-    extractSha256Digest({ digest: `sha256:${validHash.toUpperCase()}` }),
-    validHash,
-  );
-  assert.equal(extractSha256Digest({ digest: 'md5:1234' }), null);
-  assert.equal(extractSha256Digest({}), null);
-
-  const sumsAsset = findChecksumsAsset([
-    {
-      name: 'SHA256SUMS.txt',
-      browser_download_url: 'https://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v1.3.0/SHA256SUMS.txt',
-    },
-  ]);
-  assert.equal(sumsAsset?.name, 'SHA256SUMS.txt');
-
-  const manifest = [
-    `${validHash}  NKUST iAI Note Tools Setup 1.3.0.exe`,
-    `${tamperedHash} *NKUST-iAI-Note-Tools-1.3.0.AppImage`,
-  ].join('\n');
-  assert.equal(parseSha256Sums(manifest, 'NKUST iAI Note Tools Setup 1.3.0.exe'), validHash);
-  assert.equal(parseSha256Sums(manifest, 'NKUST-iAI-Note-Tools-1.3.0.AppImage'), tamperedHash);
-  assert.equal(parseSha256Sums(manifest, 'missing.exe'), null);
-
-  assert.equal(verifySha256Hex(validHash, validHash), true);
-  assert.equal(verifySha256Hex(validHash, tamperedHash), false);
-  assert.equal(verifySha256Hex('', validHash), false);
-  assert.equal(verifySha256Hex('not-hex', validHash), false);
+  const insecureHttp = structuredClone(validManifest);
+  insecureHttp.platforms['windows-x86_64'].url =
+    'http://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v2.0.1/setup.exe';
+  assert.equal(validateTauriUpdaterManifest(insecureHttp), false);
 });

@@ -353,6 +353,11 @@ code {
   margin: 0 8px;
   opacity: 0.5;
 }
+.footer-version {
+  font-weight: 600;
+  color: #6b5f87;
+  font-variant-numeric: tabular-nums;
+}
 .footer-repo-link {
   color: #554184;
   text-decoration: none;

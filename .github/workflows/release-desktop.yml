@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to publish (e.g., v2.0.0)"
-        required: true
-        default: "v2.0.0"
+        description: "Release tag to publish (required only when publish_release is true, e.g., v2.0.1)"
+        required: false
+        type: string
+      publish_release:
+        description: "Publish GitHub Release and overwrite latest.json (keep false for safe test builds)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -106,7 +111,7 @@ jobs:
         shell: msys2 {0}
         run: bash scripts/build-ffmpeg-audio-only.sh "${{ matrix.target_triple }}" src-tauri/binaries
 
-      - name: Run JS Automated Tests (121 tests)
+      - name: Run JS Automated Tests
         run: pnpm run test
 
       - name: Run Rust Bridge & ASR Unit Tests
@@ -165,7 +170,12 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
-          VER="${RELEASE_TAG#v}"
+          if [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            VER="${RELEASE_TAG#v}"
+          else
+            PKG_VER="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' ../package.json | head -n 1)"
+            VER="${PKG_VER:-2.0.1}-test"
+          fi
           mkdir -p out-apk
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASS" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASS" ]; then
             echo "::error::ANDROID_KEYSTORE_* Secrets are required for release builds. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASS, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASS in GitHub Secrets."
@@ -185,10 +195,20 @@ jobs:
 
   publish-release:
     needs: [build-desktop, build-android]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - name: Validate release tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid or missing release tag '$RELEASE_TAG'. Provide a valid SemVer tag (e.g., v2.0.1) when publish_release is true."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

@@ -118,3 +118,32 @@ test('Tauri v2 latest.json manifest validator accepts signed official releases a
     'http://github.com/WangBens/NKUST_iAI_Note-tools/releases/download/v2.0.1/setup.exe';
   assert.equal(validateTauriUpdaterManifest(insecureHttp), false);
 });
+
+test('project manifests share synchronized version and release workflow guards workflow_dispatch publishing', () => {
+  const pkg = JSON.parse(
+    readFileSync(join(process.cwd(), 'package.json'), 'utf8'),
+  );
+  const tauriConf = JSON.parse(
+    readFileSync(join(process.cwd(), 'src-tauri', 'tauri.conf.json'), 'utf8'),
+  );
+  const cargoToml = readFileSync(
+    join(process.cwd(), 'src-tauri', 'Cargo.toml'),
+    'utf8',
+  );
+  const cargoVer = cargoToml.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+  assert.equal(pkg.version, '2.0.1');
+  assert.equal(tauriConf.version, pkg.version);
+  assert.equal(cargoVer, pkg.version);
+
+  const workflow = readFileSync(
+    join(process.cwd(), '.github', 'workflows', 'release-desktop.yml'),
+    'utf8',
+  );
+  assert.doesNotMatch(workflow, /default:\s*"v2\.0\.0"/);
+  assert.match(workflow, /publish_release:/);
+  assert.match(workflow, /default:\s*false/);
+  assert.match(
+    workflow,
+    /if:\s*startsWith\(github\.ref,\s*'refs\/tags\/v'\)\s*\|\|\s*\(github\.event_name == 'workflow_dispatch' && inputs\.publish_release == true\)/,
+  );
+});

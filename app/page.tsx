@@ -33,6 +33,7 @@ import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Textarea } from '@/components/ui/textarea';
 import { DesktopUpdateButton } from '@/components/desktop-update-button';
+import packageJson from '@/package.json';
 import {
   resolveBridgeBaseUrl,
   resolveIaiApiBaseUrl,
@@ -91,6 +92,8 @@ const LOCAL_AUDIO_BRIDGE = '/api/audio';
 const OFFICIAL_MODEL_LIST =
   'https://www.iai.nkust.edu.tw/iaibackend/api/admin/models';
 
+const APP_VERSION = packageJson.version;
+
 type WizardStep = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 type OutputMode = 'transcript' | 'summary';
 type ApiState = 'idle' | 'checking' | 'ok' | 'error';
@@ -105,7 +108,6 @@ type Phase =
   | 'summarizing'
   | 'reviewing'
   | 'merging'
-  | 'verifying'
   | 'done'
   | 'error'
   | 'cancelled';
@@ -936,32 +938,25 @@ export default function Home() {
         filename: file?.name,
         preference: customPrompt.trim(),
         courseHint: courseHint.trim(),
-        verifyTerminology: true,
         onCheckpoint: () => saveCheckpoint(text),
         onProgress: (stage, current, total) => {
           setPhase(stage);
           setProgress(
-            stage === 'verifying'
-              ? 94
-              : stage === 'merging'
-                ? 90
-                : total === 1
-                  ? 76
-                  : 75 + Math.round(((current - 0.5) / total) * 14),
+            stage === 'merging'
+              ? 92
+              : total === 1
+                ? 80
+                : 76 + Math.round(((current - 0.5) / total) * 16),
           );
           setStatus({
             title:
-              stage === 'verifying'
-                ? '正在執行輕量終端術語檢核'
-                : stage === 'merging'
-                  ? `${model} 正在統整為唯一一份完整講義`
-                  : total === 1
-                    ? `${model} 正在生成自適應學習講義`
-                    : `${model} 正在生成第 ${current}/${total} 大段講義`,
+              stage === 'merging'
+                ? `${model} 正在統整為唯一一份完整講義`
+                : total === 1
+                  ? `${model} 正在生成完整學習講義`
+                  : `${model} 正在生成第 ${current}/${total} 大段講義`,
             detail:
-              stage === 'verifying'
-                ? '正在掃描文中括號縮寫與英文全名，攔截可疑自創譯名。'
-                : '已關閉思考模式，依課程性質自適應組裝結構化講義，通常約需 1～3 分鐘，請勿關閉此分頁。',
+              '已關閉思考模式，依錄音實際內容自適應整理純淨 Markdown 講義，通常約需 1～3 分鐘，請勿關閉此分頁。',
           });
         },
       },
@@ -1831,10 +1826,9 @@ export default function Home() {
                         transcribing: '語音轉錄',
                         waiting: '等候重試',
                         correcting: '逐字稿校對與繁體轉換',
-                        summarizing: '生成講義',
+                        summarizing: '生成完整講義',
                         reviewing: '講義校核',
-                        merging: '統整講義',
-                        verifying: '術語檢核',
+                        merging: '統整完整講義',
                         done: '已完成',
                         error: '處理暫停',
                         cancelled: '已取消',
@@ -1876,8 +1870,7 @@ export default function Home() {
                       ['sampling', '學科取樣'],
                       ['transcribing', '語音轉錄'],
                       ['correcting', '逐字稿校對'],
-                      ['summarizing', '生成講義'],
-                      ['verifying', '術語檢核'],
+                      ['summarizing', '生成完整講義'],
                     ]
                   : [
                       ['uploading', '音檔處理'],
@@ -1895,8 +1888,7 @@ export default function Home() {
                     summarizing: 4,
                     reviewing: 4,
                     merging: 4,
-                    verifying: 5,
-                    done: 6,
+                    done: 5,
                   };
                   const currentRank = rank[phase] ?? -1;
                   return (
@@ -2103,6 +2095,10 @@ export default function Home() {
         <span>
           高科 iAI · Asr 語音轉錄 · Nkust / Furen 逐字稿校正與學習重點整理
         </span>
+        <span className="footer-sep" aria-hidden="true">
+          ·
+        </span>
+        <span className="footer-version">v{APP_VERSION}</span>
         <span className="footer-sep" aria-hidden="true">
           ·
         </span>

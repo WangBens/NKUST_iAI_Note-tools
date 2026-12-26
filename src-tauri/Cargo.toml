@@ -1,6 +1,6 @@
 [package]
 name = "nkust-iai-note-tools"
-version = "2.0.0"
+version = "2.0.1"
 description = "知音筆記｜高科 iAI 課堂錄音轉學習講義工具"
 authors = ["WangBens"]
 license = "MIT"

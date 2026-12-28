@@ -180,7 +180,7 @@ Open `http://localhost:3000/?testMode=1` and enter `test-valid-key` to try the e
 - **Build Android APK locally** (requires JDK 17 & Android SDK):
   ```bash
   cd android
-  gradle -PAPP_VERSION=2.0.0 assembleRelease
+  gradle -PAPP_VERSION=2.0.1 assembleRelease
   ```
   Release CI requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASS` in GitHub Repository Secrets.
 
@@ -190,10 +190,10 @@ Open `http://localhost:3000/?testMode=1` and enter `test-valid-key` to try the e
 
 ## 🧪 Testing & Verification
 
-Every release is gated by **121 JS/TS automated tests** (100 MB limits, ASR loop cleanup, source-grounding anti-hallucination, KaTeX repair, checkpoint recovery, and request deduplication) plus **Rust `cargo test` unit tests** (Tauri CORS, embedded bridge deduplication, secret redaction, and FFmpeg argument verification).
+Every release is gated by **130 JS/TS automated tests** (100 MB limits, ASR loop cleanup, source-grounding anti-hallucination, KaTeX repair, checkpoint recovery, request deduplication, model filtering, and `s2twp` Taiwan terminology conversion) plus **18 Rust `cargo test` unit tests** (Tauri CORS, embedded bridge deduplication, model filtering, OpenCC `s2twp`, secret redaction, and FFmpeg argument verification).
 
 - 📊 **Full Test & Acceptance Report**: [TEST_REPORT.md](./TEST_REPORT.md)
-- 🤖 **Official NKUST iAI Model & Pricing Verification**: [MODEL_VERIFICATION.md](./MODEL_VERIFICATION.md) (`Asr`, `Nkust`, `Furen-omni`, `Furen-std`, `Furen-coder`, `Furen-large`, `Furen-max`)
+- 🤖 **Official NKUST iAI Model & Context Verification**: [MODEL_VERIFICATION.md](./MODEL_VERIFICATION.md) (`Asr`, `Furen-std`, `Furen-large`, `Furen-omni`, `Furen-coder`, `Furen-agent`, `Furen-max`, `Nkust`)
 
 ---
 

@@ -514,6 +514,117 @@ export function stripThinking(value: string) {
 }
 
 /**
+ * Silently removes standalone filler/excuse lines (e.g. "本課不適合提供考題", "不適用",
+ * "無相關內容", "本段略") and prunes any Markdown headings that become empty as a result.
+ */
+export function stripEmptyAndFillerSections(markdown: string): string {
+  const lines = markdown.split('\n');
+  const filtered: string[] = [];
+  let fence: string | null = null;
+  let mathOpen = false;
+
+  const FILLER_LINE_RE =
+    /^(?:(?:本堂課|本課|本節|本段|此章節|此節|此部分|此類內容|這堂課|導論課|目前|以上)?(?:為(?:導論|簡介|概論)課[，,、]?)?(?:暫)?(?:不適合|不適用|無須|無需|無相關|未提及|未涵蓋|未涉及|省略|略過|從略|不提供|不列入|無此項)[^。！？\n]{0,40}[。.]?|(?:無相關內容|無適用內容|無對應內容|本段略|本節略|略|（略）|\(略\)|不適用|不適合|無)[。.]?)$/;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const marker = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (marker && !mathOpen) {
+      if (!fence) fence = marker[1];
+      else if (
+        marker[1][0] === fence[0] &&
+        marker[1].length >= fence.length &&
+        !marker[2].trim()
+      ) {
+        fence = null;
+      }
+      filtered.push(line);
+      continue;
+    }
+    if (!fence && trimmed === '$$') {
+      mathOpen = !mathOpen;
+      filtered.push(line);
+      continue;
+    }
+    if (fence || mathOpen) {
+      filtered.push(line);
+      continue;
+    }
+
+    if (trimmed && !/^#{1,6}\s/.test(trimmed) && trimmed.length <= 64) {
+      const bare = trimmed
+        .replace(/^(?:>\s*|[-*•]\s+|\d+[.)、]\s+)/, '')
+        .replace(/^\*\*|\*\*$/g, '')
+        .trim();
+      if (FILLER_LINE_RE.test(bare)) {
+        continue;
+      }
+    }
+    filtered.push(line);
+  }
+
+  // Iteratively prune headings that have no non-empty content before the next heading of level <= current
+  let current = filtered;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const next: string[] = [];
+    let inFence: string | null = null;
+    let inMath = false;
+    for (let i = 0; i < current.length; i += 1) {
+      const line = current[i];
+      const trimmed = line.trim();
+      const marker = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+      if (marker && !inMath) {
+        if (!inFence) inFence = marker[1];
+        else if (
+          marker[1][0] === inFence[0] &&
+          marker[1].length >= inFence.length &&
+          !marker[2].trim()
+        ) {
+          inFence = null;
+        }
+        next.push(line);
+        continue;
+      }
+      if (!inFence && trimmed === '$$') {
+        inMath = !inMath;
+        next.push(line);
+        continue;
+      }
+      if (!inFence && !inMath) {
+        const heading = trimmed.match(/^(#{2,6})\s+/);
+        if (heading) {
+          const level = heading[1].length;
+          let hasContent = false;
+          for (let j = i + 1; j < current.length; j += 1) {
+            const look = current[j].trim();
+            if (!look) continue;
+            const nextHeading = look.match(/^(#{1,6})\s+/);
+            if (nextHeading && nextHeading[1].length <= level) {
+              break;
+            }
+            hasContent = true;
+            break;
+          }
+          if (!hasContent) {
+            changed = true;
+            continue;
+          }
+        }
+      }
+      next.push(line);
+    }
+    current = next;
+  }
+
+  return current
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
  * Strips rogue LLM self-audit remarks, rule quoting, compliance commentary,
  * empty omission declarations, or end-of-note compliance reports.
  */
@@ -1151,7 +1262,8 @@ export function enforceSourceGrounding(
   sourceText: string,
 ): string {
   const cleanSource = sourceText.trim();
-  if (!cleanSource || cleanSource.length < 200 || !notes.trim()) return notes;
+  if (!cleanSource || cleanSource.length < 20 || !notes.trim()) return notes;
+  const isShortSource = cleanSource.length < 200;
 
   const combinedSource =
     cleanSource +
@@ -1411,6 +1523,7 @@ export function enforceSourceGrounding(
           )
           .replace(/[，,、。；.\s]/g, '');
         if (!strippedRest) {
+          if (isShortSource) continue;
           line = `${prefix}依晶片規格書 Datasheet 標示。`;
         }
       }
@@ -1613,11 +1726,15 @@ export function buildMarkdown(options: {
     const exportTranscript = normalizeTranscriptPunctuation(cleanedTranscript);
     return `# ${title}｜逐字稿\n\n${metadata}\n\n## 逐字稿\n\n${exportTranscript}\n`;
   }
-  const rawNotes = normalizeNotesMarkdown(options.notes ?? '');
+  const rawNotes = stripEmptyAndFillerSections(
+    normalizeNotesMarkdown(options.notes ?? ''),
+  );
   const notes =
-    cleanedTranscript.length >= 200
-      ? normalizeNotesMarkdown(
-          enforceSourceGrounding(rawNotes, cleanedTranscript),
+    cleanedTranscript.length >= 20
+      ? stripEmptyAndFillerSections(
+          normalizeNotesMarkdown(
+            enforceSourceGrounding(rawNotes, cleanedTranscript),
+          ),
         )
       : rawNotes;
   if (notes.trim()) assertReadableNotes(notes);

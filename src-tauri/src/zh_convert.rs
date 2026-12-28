@@ -1,11 +1,12 @@
-// Auto-generated from opencc-js/cn2t (from: "cn", to: "tw") for exact Web/Desktop parity.
-// Mirrors OpenCC's 2-stage pipeline (cn -> t -> tw) with a first-character HashMap index
-// built once via OnceLock using longest-match-first lookup.
+// Auto-generated from opencc-js/cn2t (from: "cn", to: "twp") for exact Web/Desktop parity.
+// Mirrors OpenCC's 3-stage s2twp pipeline (cn -> t -> twp idioms -> tw variants) using
+// first-character HashMap indices built once via OnceLock with longest-match-first lookup.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-const PHRASE_DATA: &str = include_str!("zh_phrases_cn2tw.txt");
+const S1_PHRASE_DATA: &str = include_str!("zh_phrases_cn2tw.txt");
+const TWP_PHRASE_DATA: &str = include_str!("zh_phrases_twp.txt");
 
 // Stage 1 (cn -> t) single-char map sorted by source char for O(log N) binary search.
 const S1_CHAR_MAP: &[(char, char)] = &[
@@ -3892,7 +3893,7 @@ const S1_CHAR_MAP: &[(char, char)] = &[
     ('𱊜', '𪈼'),
 ];
 
-// Stage 2 (t -> tw) exception phrases (sorted longest-first).
+// Stage 3 (t -> tw) exception phrases (sorted longest-first).
 const TW_VARIANT_PHRASES: &[(&str, &str)] = &[
     ("牛驥同一皁", "牛驥同一皁"),
     ("牛驥同皁", "牛驥同皁"),
@@ -3908,7 +3909,7 @@ const TW_VARIANT_PHRASES: &[(&str, &str)] = &[
     ("羅興樑", "羅興樑"),
 ];
 
-// Stage 2 (t -> tw) single-char variant map sorted by source char for O(log N) binary search.
+// Stage 3 (t -> tw) single-char variant map sorted by source char for O(log N) binary search.
 const TW_VARIANT_CHARS: &[(char, char)] = &[
     ('僞', '偽'),
     ('啓', '啟'),
@@ -3951,26 +3952,32 @@ const TW_VARIANT_CHARS: &[(char, char)] = &[
     ('齶', '顎'),
 ];
 
-fn phrase_index() -> &'static HashMap<char, Vec<(&'static str, &'static str)>> {
-    static INDEX: OnceLock<HashMap<char, Vec<(&'static str, &'static str)>>> = OnceLock::new();
-    INDEX.get_or_init(|| {
-        // PHRASE_DATA is pre-sorted by descending UTF-8 byte length of the source phrase,
-        // so pushing in file order preserves longest-match-first per starting character.
-        let mut map: HashMap<char, Vec<(&'static str, &'static str)>> =
-            HashMap::with_capacity(2048);
-        for line in PHRASE_DATA.lines() {
-            if let Some((from, to)) = line.split_once('\t') {
-                if let Some(first) = from.chars().next() {
-                    map.entry(first).or_default().push((from, to));
-                }
+type PhraseIndex = HashMap<char, Vec<(&'static str, &'static str)>>;
+
+fn build_index(data: &'static str, capacity: usize) -> PhraseIndex {
+    let mut map: PhraseIndex = HashMap::with_capacity(capacity);
+    for line in data.lines() {
+        if let Some((from, to)) = line.split_once('\t') {
+            if let Some(first) = from.chars().next() {
+                map.entry(first).or_default().push((from, to));
             }
         }
-        map
-    })
+    }
+    map
+}
+
+fn s1_phrase_index() -> &'static PhraseIndex {
+    static INDEX: OnceLock<PhraseIndex> = OnceLock::new();
+    INDEX.get_or_init(|| build_index(S1_PHRASE_DATA, 2048))
+}
+
+fn twp_phrase_index() -> &'static PhraseIndex {
+    static INDEX: OnceLock<PhraseIndex> = OnceLock::new();
+    INDEX.get_or_init(|| build_index(TWP_PHRASE_DATA, 512))
 }
 
 fn convert_cn_to_t(input: &str) -> String {
-    let index = phrase_index();
+    let index = s1_phrase_index();
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
     while let Some(ch) = rest.chars().next() {
@@ -3991,6 +3998,30 @@ fn convert_cn_to_t(input: &str) -> String {
                 .map(|idx| S1_CHAR_MAP[idx].1)
                 .unwrap_or(ch);
             out.push(mapped);
+            rest = &rest[ch.len_utf8()..];
+        }
+    }
+    out
+}
+
+fn convert_t_to_twp(input: &str) -> String {
+    let index = twp_phrase_index();
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(ch) = rest.chars().next() {
+        let mut matched = false;
+        if let Some(candidates) = index.get(&ch) {
+            for &(from, to) in candidates {
+                if rest.starts_with(from) {
+                    out.push_str(to);
+                    rest = &rest[from.len()..];
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if !matched {
+            out.push(ch);
             rest = &rest[ch.len_utf8()..];
         }
     }
@@ -4024,12 +4055,13 @@ fn convert_t_to_tw(input: &str) -> String {
 
 fn convert_segment(input: &str) -> String {
     let stage1 = convert_cn_to_t(input);
-    convert_t_to_tw(&stage1)
+    let stage2 = convert_t_to_twp(&stage1);
+    convert_t_to_tw(&stage2)
 }
 
-/// Converts Simplified Chinese prose to Traditional Chinese (zh-TW) matching Web `opencc-js`
-/// (`from: "cn", to: "tw"`), while keeping fenced code blocks, inline backtick spans,
-/// and English/LaTeX untouched.
+/// Converts Simplified/Mainland Chinese prose to Traditional Chinese with Taiwan idioms (s2twp),
+/// matching Web `opencc-js` (`from: "cn", to: "twp"`), while keeping fenced code blocks,
+/// inline backtick spans, and English/LaTeX untouched.
 pub fn to_traditional_chinese(value: &str) -> String {
     let mut fence: Option<(char, usize)> = None;
     let mut out_lines = Vec::new();
@@ -4073,23 +4105,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn converts_simplified_to_traditional_tw_and_keeps_code_intact() {
-        let input = "这堂课介绍工程数学与复数运算，保留 `let x = 1;` 与 Laplace。";
+    fn converts_simplified_to_traditional_twp_and_keeps_code_intact() {
+        let input = "这堂课介绍工程数学与软件架构，保留 `let x = 1;` 与 Laplace。";
         let out = to_traditional_chinese(input);
         assert_eq!(
             out,
-            "這堂課介紹工程數學與複數運算，保留 `let x = 1;` 與 Laplace。"
+            "這堂課介紹工程數學與軟體架構，保留 `let x = 1;` 與 Laplace。"
         );
     }
 
     #[test]
-    fn converts_one_to_many_phrases_identically_to_web_opencc_cn2tw() {
+    fn converts_one_to_many_phrases_and_taiwan_idioms_identically_to_web_s2twp() {
         let cases = [
+            ("二极管", "二極體"),
+            ("二極管", "二極體"),
+            ("晶体管", "電晶體"),
+            ("晶體管", "電晶體"),
+            ("软件", "軟體"),
+            ("硬件", "硬體"),
+            ("内存", "記憶體"),
+            ("信息", "資訊"),
             ("复数", "複數"),
             ("复习", "複習"),
             ("回复", "回覆"),
             ("关系", "關係"),
-            ("联系", "聯繫"),
+            ("联系", "聯絡"),
             ("头发", "頭髮"),
             ("干燥", "乾燥"),
             ("公里", "公里"),
@@ -4104,26 +4144,26 @@ mod tests {
             ("纯喫茶", "純喫茶"),
             ("張棟樑", "張棟樑"),
         ];
-        for (simplified, expected) in cases {
+        for (source, expected) in cases {
             assert_eq!(
-                to_traditional_chinese(simplified),
+                to_traditional_chinese(source),
                 expected,
-                "mismatch for input {simplified}"
+                "mismatch for input {source}"
             );
         }
 
         let sentence =
-            "今天复习复数并回复老师，检查关系与联系，顺便注意头发干燥、走五公里、看到一只猫、戴手表吃面条。";
+            "电子学课程复习二极管与晶体管原理，软件工程师检查内存与信息，顺便注意头发干燥、走五公里、看到一只猫、戴手表吃面条。";
         assert_eq!(
             to_traditional_chinese(sentence),
-            "今天複習複數並回覆老師，檢查關係與聯繫，順便注意頭髮乾燥、走五公里、看到一隻貓、戴手錶吃麵條。"
+            "電子學課程複習二極體與電晶體原理，軟體工程師檢查記憶體與資訊，順便注意頭髮乾燥、走五公里、看到一隻貓、戴手錶吃麵條。"
         );
     }
 
     #[test]
     fn preserves_fenced_code_blocks_while_converting_prose() {
-        let input = "复习关系与联系\n```python\n# 保持简体 头发 面条\nname = '复数'\n```\n手表与干燥";
-        let expected = "複習關係與聯繫\n```python\n# 保持简体 头发 面条\nname = '复数'\n```\n手錶與乾燥";
+        let input = "复习二极管与晶体管\n```python\n# 保持简体 软件 二极管\nname = '复数'\n```\n手表与干燥";
+        let expected = "複習二極體與電晶體\n```python\n# 保持简体 软件 二极管\nname = '复数'\n```\n手錶與乾燥";
         assert_eq!(to_traditional_chinese(input), expected);
     }
 }

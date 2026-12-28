@@ -1,3 +1,4 @@
+import { ALLOWED_LLM_ALIASES } from './iai-models.ts';
 import type { CorrectionCache } from './study-notes.ts';
 import type { ResilientCache } from './study-resilient.ts';
 
@@ -44,14 +45,7 @@ export function decodeCheckpoint(value: string): StudyCheckpoint {
     Date.now() - job.savedAt > 7 * 24 * 60 * 60 * 1000 ||
     typeof job.filename !== 'string' ||
     job.filename.length > 512 ||
-    ![
-      'Nkust',
-      'Furen-omni',
-      'Furen-std',
-      'Furen-coder',
-      'Furen-large',
-      'Furen-max',
-    ].includes(job.model) ||
+    !ALLOWED_LLM_ALIASES.includes(job.model) ||
     !['summary', 'transcript'].includes(job.mode) ||
     typeof job.preference !== 'string' ||
     job.preference.length > 4000 ||

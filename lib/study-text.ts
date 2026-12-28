@@ -3,7 +3,7 @@ import { Converter } from 'opencc-js/cn2t';
 let syncConverter: ((text: string) => string) | undefined;
 
 export function toTraditionalStudyTextSync(value: string) {
-  syncConverter ??= Converter({ from: 'cn', to: 'tw' });
+  syncConverter ??= Converter({ from: 'cn', to: 'twp' });
   const convert = syncConverter;
   const convertProse = (line: string) => {
     let cursor = 0;

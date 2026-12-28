@@ -196,6 +196,49 @@ async fn handle_health(State(state): State<AppState>, headers: HeaderMap) -> Res
     )
 }
 
+pub const DEFAULT_FAST_MODEL: &str = "Furen-omni";
+pub const DEFAULT_SUMMARY_MODEL: &str = "Furen-std";
+
+const NON_CHAT_MODEL_IDS: &[&str] = &[
+    "Asr",
+    "Speaker",
+    "Embedding",
+    "Furen-reranker",
+    "Pic-large",
+    "Pic-small",
+];
+
+/// Returns true if the given model alias is a non-chat model (ASR/TTS/Embedding/Reranker/Image)
+/// that must be excluded from the note-generation LLM selector.
+pub fn is_non_chat_model_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if NON_CHAT_MODEL_IDS
+        .iter()
+        .any(|blocked| blocked.eq_ignore_ascii_case(trimmed))
+    {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower == "whisper"
+        || lower == "s2-pro"
+        || lower.starts_with("bge-m3")
+        || lower.contains("reranker")
+        || lower.starts_with("pic-")
+        || lower.starts_with("flux")
+        || lower == "z-image"
+}
+
+pub fn filter_selectable_llm_model_ids(ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .map(|s| s.trim())
+        .filter(|s| !is_non_chat_model_id(s))
+        .map(String::from)
+        .collect()
+}
+
 async fn handle_models(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let origin = extract_origin(&headers);
     if !is_allowed_origin(&origin) {
@@ -1412,5 +1455,50 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("隱藏原始 HTML"));
+    }
+
+    #[test]
+    fn filters_out_non_chat_models_and_keeps_latest_llms() {
+        let all: Vec<String> = [
+            "Asr",
+            "Speaker",
+            "Embedding",
+            "Pic-large",
+            "Furen-reranker",
+            "Furen-coder",
+            "Furen-std",
+            "Furen-omni",
+            "Pic-small",
+            "Furen-max",
+            "Furen-large",
+            "Nkust",
+            "Furen-agent",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+
+        let filtered = filter_selectable_llm_model_ids(&all);
+        assert_eq!(
+            filtered,
+            vec![
+                "Furen-coder",
+                "Furen-std",
+                "Furen-omni",
+                "Furen-max",
+                "Furen-large",
+                "Nkust",
+                "Furen-agent",
+            ]
+        );
+        assert!(is_non_chat_model_id("Asr"));
+        assert!(is_non_chat_model_id("Speaker"));
+        assert!(is_non_chat_model_id("Embedding"));
+        assert!(is_non_chat_model_id("Furen-reranker"));
+        assert!(is_non_chat_model_id("Pic-large"));
+        assert!(is_non_chat_model_id("Pic-small"));
+        assert!(!is_non_chat_model_id("Furen-agent"));
+        assert_eq!(DEFAULT_FAST_MODEL, "Furen-omni");
+        assert_eq!(DEFAULT_SUMMARY_MODEL, "Furen-std");
     }
 }

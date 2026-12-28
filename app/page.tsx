@@ -39,6 +39,14 @@ import {
   resolveIaiApiBaseUrl,
 } from '@/lib/desktop-bridge';
 import {
+  DEFAULT_ASR_MODEL,
+  DEFAULT_FAST_MODEL,
+  DEFAULT_SUMMARY_MODEL,
+  filterSelectableLlmModels,
+  resolveStage1Model,
+  type ModelOption,
+} from '@/lib/iai-models';
+import {
   MODELS,
   STEP_LABELS,
   StepBack,
@@ -176,7 +184,8 @@ export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [mode, setMode] = useState<OutputMode>('summary');
-  const [model, setModel] = useState('Furen-std');
+  const [availableModels, setAvailableModels] = useState<ModelOption[]>(MODELS);
+  const [model, setModel] = useState(DEFAULT_SUMMARY_MODEL);
   const [courseHint, setCourseHint] = useState('');
   const [customPrompt, setCustomPrompt] = useState('');
   const [recoveryFileName, setRecoveryFileName] = useState('');
@@ -448,7 +457,7 @@ export default function Home() {
     setApiMessage('');
     setFile(null);
     setMode('summary');
-    setModel('Furen-std');
+    setModel(DEFAULT_SUMMARY_MODEL);
     setCustomPrompt('');
     if (fileInputRef.current) fileInputRef.current.value = '';
     setDirection('back');
@@ -519,14 +528,26 @@ export default function Home() {
             .filter(Boolean)
             .map(String)
         : [];
-      const missing = ['Asr', ...MODELS.map((item) => item.alias)].filter(
-        (item) => !ids.includes(item),
-      );
+      const selectable = filterSelectableLlmModels(ids);
+      setAvailableModels(selectable);
+      if (!selectable.some((item) => item.alias === model)) {
+        const preferred =
+          selectable.find((item) => item.alias === DEFAULT_SUMMARY_MODEL) ??
+          selectable[0];
+        if (preferred) setModel(preferred.alias);
+      }
+      const missingAsr = ids.length > 0 && !ids.includes(DEFAULT_ASR_MODEL);
+      const missingSummary =
+        ids.length > 0 && !ids.includes(DEFAULT_SUMMARY_MODEL);
+      const missingNote = [
+        missingAsr ? DEFAULT_ASR_MODEL : '',
+        missingSummary ? DEFAULT_SUMMARY_MODEL : '',
+      ].filter(Boolean);
       setApiState('ok');
       setApiMessage(
-        missing.length
-          ? `驗證成功；模型清單暫未列出 ${missing.join('、')}。`
-          : 'API Key 與模型清單驗證成功；實際可用額度會在處理時由 iAI 檢查。',
+        missingNote.length
+          ? `驗證成功；模型清單暫未列出 ${missingNote.join('、')}。`
+          : `API Key 與模型清單驗證成功（可用 ${selectable.length} 款 LLM）；實際額度會在處理時由 iAI 檢查。`,
       );
       window.setTimeout(() => goTo(transcript && failedStage ? 5 : 2), 450);
     } catch (reason) {
@@ -718,10 +739,11 @@ export default function Home() {
     signal: AbortSignal,
     taskLabel: '逐字稿校正' | '重點整理',
     maxTokens = 12_288,
-    chatOptions?: { onRateLimit?: () => void },
+    chatOptions?: { onRateLimit?: () => void; modelOverride?: string },
   ) => {
+    const activeModel = chatOptions?.modelOverride || model;
     const body = JSON.stringify({
-      model,
+      model: activeModel,
       temperature: 0.1,
       frequency_penalty: 0.2,
       stream: false,
@@ -846,7 +868,8 @@ export default function Home() {
 
   const correctTranscript = async (text: string, signal: AbortSignal) => {
     const cleanedText = cleanTranscriptRepetition(text);
-    const signature = correctionSignature(cleanedText, model, file?.name);
+    const stage1Model = resolveStage1Model(model, mode, availableModels);
+    const signature = correctionSignature(cleanedText, stage1Model, file?.name);
     if (correctionCacheRef.current?.signature !== signature) {
       if (
         correctionCacheRef.current &&
@@ -864,6 +887,7 @@ export default function Home() {
       cleanedText,
       (messages, maxTokens) =>
         postChatWithRetry(messages, signal, '逐字稿校正', maxTokens, {
+          modelOverride: stage1Model,
           onRateLimit: () => {
             if (throttle.throttleToSerial()) {
               const warning =
@@ -1256,7 +1280,9 @@ export default function Home() {
     window.setTimeout(() => setCopied(false), 1800);
   };
   const selectedModel =
-    MODELS.find((item) => item.alias === model) ?? MODELS[1];
+    availableModels.find((item) => item.alias === model) ??
+    availableModels[0] ??
+    MODELS[0];
 
   return (
     <main className="app-shell">
@@ -1648,7 +1674,7 @@ export default function Home() {
                       value={model}
                       onValueChange={setModel}
                     >
-                      {MODELS.map((item) => (
+                      {availableModels.map((item) => (
                         <label
                           className={`model-choice ${model === item.alias ? 'selected' : ''}`}
                           htmlFor={`model-${item.alias}`}
@@ -1660,18 +1686,26 @@ export default function Home() {
                           />
                           <span className="model-top">
                             <strong>{item.alias}</strong>
-                            {item.alias === 'Furen-std' && <em>建議</em>}
+                            {item.badge && <em>{item.badge}</em>}
                           </span>
-                          <code>{item.proposedBase}</code>
+                          <code>
+                            {item.proposedBase} · {item.contextLabel}
+                          </code>
                           <small>{item.use}</small>
-                          <span className="pricing">
-                            輸入 ${item.input} · 輸出 ${item.output} / 1M tokens
-                          </span>
+                          {item.input > 0 || item.output > 0 ? (
+                            <span className="pricing">
+                              輸入 ${item.input} · 輸出 ${item.output} / 1M
+                              tokens
+                            </span>
+                          ) : null}
                         </label>
                       ))}
                     </RadioGroup>
                     <small>
-                      續跑時更換模型，只補未完成工作；已完成的逐字稿與重點保留。修改錄音或整理要求會使相關結果重新生成。
+                      完整講義模式預設由 {DEFAULT_FAST_MODEL}{' '}
+                      負責前導取樣與階段一逐字稿清理，階段二由所選模型（預設{' '}
+                      {DEFAULT_SUMMARY_MODEL}
+                      ）生成完整講義。續跑時更換模型僅補未完成工作。
                     </small>
                   </div>
                 </div>

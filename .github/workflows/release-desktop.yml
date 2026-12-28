@@ -100,7 +100,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: src-tauri/binaries/ffmpeg-${{ matrix.target_triple }}${{ matrix.ffmpeg_ext }}
-          key: ffmpeg-audio-only-7.1.1-${{ matrix.target_triple }}-v1
+          key: ffmpeg-audio-only-7.1.1-${{ matrix.target_triple }}-${{ hashFiles('scripts/build-ffmpeg-audio-only.sh') }}
 
       - name: Build Audio-Only FFmpeg Sidecar (Linux / macOS)
         if: matrix.platform != 'win' && steps.cache-ffmpeg.outputs.cache-hit != 'true'
@@ -142,7 +142,7 @@ jobs:
             src-tauri/target/release/bundle/appimage/*.AppImage
             src-tauri/target/release/bundle/appimage/*.sig
             src-tauri/target/release/bundle/deb/*.deb
-          if-no-files-found: warn
+          if-no-files-found: error
 
   build-android:
     runs-on: ubuntu-latest

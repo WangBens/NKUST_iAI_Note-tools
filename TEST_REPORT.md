@@ -1,6 +1,6 @@
 # 高科 iAI 錄音學習助手測試報告（v2.0.1）
 
-更新日期：2026-12-26（Asia/Taipei）  
+更新日期：2026-12-28（Asia/Taipei）  
 對應版本：`v2.0.1`（分支 `test/v2.0.1-pipeline-security-ux`）
 
 ## v2.0.1 自動化與靜態檢查總覽
@@ -10,8 +10,8 @@
 | TypeScript (`tsc --noEmit`) | 通過 | 0 errors（含前端讀取 `package.json` 版本號與 5 步驟狀態型別） |
 | 程式碼格式 (`oxfmt --check`) | 通過 | 本次異動檔案全數符合 `.oxfmtrc.json` |
 | 靜態檢查 (`oxlint`) | 無新增錯誤 | 本次新增程式碼 0 warnings / 0 errors（全倉維持既有 38 筆 legacy 規則提示，無增加） |
-| JS/TS 單元與整合測試 (`pnpm run test`) | **127 / 127 通過** | 涵蓋 10 份測試檔：AI 精簡 5 步驟管線、經濟學 GDP 不誤殺、無 `待確認`／規則洩漏、階段一 `429` 並發降速（`3 → 1`）、`504`／逾時單段回退、`401`／`budget_exceeded` 即時暫停、Tauri CSP／更新簽章與 `workflow_dispatch` 安全守衛、版本同步檢查、音訊橋接整合與去重 |
-| Rust 檢查與測試 (`cargo check` / `cargo test`) | **17 / 17 通過** | 涵蓋純 Rust Bridge、FFmpeg 參數白名單與防注入測試、完整 OpenCC `cn -> t -> tw` 詞組表（`複數`、`複習`、`回覆`、`關係`、`聯繫`、`頭髮`、`乾燥`、`公里`、`一隻`、`手錶`、`麵條` 等與 Web 端一致）與 `initial_prompt` 建構 |
+| JS/TS 單元與整合測試 (`pnpm run test`) | **130 / 130 通過** | 涵蓋 10 份測試檔：最新高科 iAI 模型清單與非對話模型過濾（含 `Furen-agent`、`Furen-omni`／`Furen-std` 分工）、純淨 5 步驟管線與空章節／不適用廢話清理、短逐字稿數值單位保護、`s2twp` 台灣術語轉換、階段一 `429` 並發降速（`3 → 1`）與 `504`／逾時單段回退、Tauri CSP／更新簽章與 `workflow_dispatch` 安全守衛 |
+| Rust 檢查與測試 (`cargo check` / `cargo test`) | **18 / 18 通過** | 涵蓋純 Rust Bridge、非對話模型過濾、FFmpeg 參數白名單與防注入測試、完整 OpenCC `s2twp` 台灣術語與一對多詞組表（`二極體`、`電晶體`、`軟體`、`複數`、`複習`、`回覆`、`關係`、`聯絡`、`頭髮`、`乾燥`、`公里`、`一隻`、`手錶`、`麵條` 與 Web 端一致）與 `initial_prompt` 建構 |
 | Web 正式建置 (`pnpm run build`) | 通過 | `vinext build` 五階段全數完成 |
 | Desktop 桌面前端建置 (`pnpm run build:desktop`) | 通過 | `vite.desktop.config.ts` 打包完成（`dist-desktop/`） |
 | CI Workflow YAML 驗證 (`yaml.safe_load`) | 通過 | `.github/workflows/release-desktop.yml` 語法合法；確認 `workflow_dispatch` 無預設 `tag_name`、`publish_release` 預設 `false`、且 `publish-release` job 受 `if:` 條件保護 |

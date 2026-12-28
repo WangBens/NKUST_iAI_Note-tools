@@ -180,7 +180,7 @@ pnpm run dev    # 終端機 2：啟動開發伺服器
 - **自行編譯 Android APK**（需 JDK 17 與 Android SDK）：
   ```bash
   cd android
-  gradle -PAPP_VERSION=2.0.0 assembleRelease
+  gradle -PAPP_VERSION=2.0.1 assembleRelease
   ```
   GitHub Actions 發布時須於 Repository Secrets 設定 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASS`、`ANDROID_KEY_ALIAS` 與 `ANDROID_KEY_PASS`。
 
@@ -190,10 +190,10 @@ pnpm run dev    # 終端機 2：啟動開發伺服器
 
 ## 🧪 品質驗證與工程文件
 
-本專案在每次 CI 發布前皆強制執行 **121 項 JS/TS 自動化測試**（涵蓋 100 MB 邊界、ASR 退化清洗、來源錨定防腦補、KaTeX 公式修復、斷點續跑與並發去重）以及 **Rust `cargo test` 單元測試**（涵蓋 Tauri CORS、內嵌橋接器去重、金鑰去敏與 FFmpeg 參數驗證）。
+本專案在每次 CI 發布前皆強制執行 **130 項 JS/TS 自動化測試**（涵蓋 100 MB 邊界、ASR 退化清洗、來源錨定防腦補、KaTeX 公式修復、斷點續跑、並發去重、模型篩選與 `s2twp` 台灣術語轉換）以及 **18 項 Rust `cargo test` 單元測試**（涵蓋 Tauri CORS、內嵌橋接器去重、模型過濾、OpenCC `s2twp`、金鑰去敏與 FFmpeg 參數驗證）。
 
 - 📊 **完整測試驗收報告**：[TEST_REPORT.md](./TEST_REPORT.md)
-- 🤖 **高科 iAI 模型核對與計費標準**：[MODEL_VERIFICATION.md](./MODEL_VERIFICATION.md)（支援 `Asr`、`Nkust`、`Furen-omni`、`Furen-std`、`Furen-coder`、`Furen-large`、`Furen-max`）
+- 🤖 **高科 iAI 模型核對與上下限**：[MODEL_VERIFICATION.md](./MODEL_VERIFICATION.md)（支援 `Asr`、`Furen-std`、`Furen-large`、`Furen-omni`、`Furen-coder`、`Furen-agent`、`Furen-max`、`Nkust`）
 
 ---
 

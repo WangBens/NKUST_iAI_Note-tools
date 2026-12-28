@@ -9,58 +9,9 @@ const StudyMarkdown = lazy(() =>
   })),
 );
 
-export type ModelOption = {
-  alias: string;
-  proposedBase: string;
-  input: number;
-  output: number;
-  use: string;
-};
+import { LLM_MODELS as MODELS, type ModelOption } from '@/lib/iai-models';
 
-export const MODELS: ModelOption[] = [
-  {
-    alias: 'Nkust',
-    proposedBase: 'Nkust',
-    input: 0.09,
-    output: 0.34,
-    use: '高科校內專屬語言模型',
-  },
-  {
-    alias: 'Furen-omni',
-    proposedBase: 'nemotron-omni-30b',
-    input: 0.1,
-    output: 0.2,
-    use: '多模態與一般整理',
-  },
-  {
-    alias: 'Furen-std',
-    proposedBase: 'nemotron-3-super-120b',
-    input: 0.15,
-    output: 0.3,
-    use: '穩定、均衡的文字整理',
-  },
-  {
-    alias: 'Furen-coder',
-    proposedBase: 'nemotron-3-super-120b',
-    input: 0.2,
-    output: 0.4,
-    use: '程式設計與技術課程',
-  },
-  {
-    alias: 'Furen-large',
-    proposedBase: 'nemotron-3-super-120b',
-    input: 0.2,
-    output: 0.4,
-    use: '長篇內容與複雜脈絡',
-  },
-  {
-    alias: 'Furen-max',
-    proposedBase: 'nvidia-nemotron-3-ultra-550b-a55b',
-    input: 0.5,
-    output: 1,
-    use: '最高階整理與推理',
-  },
-];
+export { MODELS, type ModelOption };
 
 export const STEP_LABELS = ['驗證', '錄音', '輸出', '要求', '處理', '結果'];
 

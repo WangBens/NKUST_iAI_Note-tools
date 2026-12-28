@@ -146,4 +146,6 @@ test('project manifests share synchronized version and release workflow guards w
     workflow,
     /if:\s*startsWith\(github\.ref,\s*'refs\/tags\/v'\)\s*\|\|\s*\(github\.event_name == 'workflow_dispatch' && inputs\.publish_release == true\)/,
   );
+  assert.match(workflow, /hashFiles\('scripts\/build-ffmpeg-audio-only\.sh'\)/);
+  assert.match(workflow, /if-no-files-found:\s*error/);
 });

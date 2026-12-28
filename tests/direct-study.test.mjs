@@ -25,7 +25,18 @@ import {
   buildMarkdown,
   assertNotesMath,
   assertReadableNotes,
+  enforceSourceGrounding,
+  stripEmptyAndFillerSections,
 } from '../lib/iai-workflow.ts';
+import {
+  DEFAULT_FAST_MODEL,
+  DEFAULT_SUMMARY_MODEL,
+  LLM_MODELS,
+  filterSelectableLlmModels,
+  isNonChatModelId,
+  resolveStage1Model,
+} from '../lib/iai-models.ts';
+import { toTraditionalStudyText } from '../lib/study-text.ts';
 
 const SAMPLE_LECTURES = [
   {
@@ -444,7 +455,9 @@ test('regression: simplified 5-step pipeline uses concise prompts, omits Stage 3
     DIRECT_HANDOUT_SYSTEM_PROMPT.length < 900,
     `DIRECT_HANDOUT_SYSTEM_PROMPT should stay concise (< 900 chars), got ${DIRECT_HANDOUT_SYSTEM_PROMPT.length}`,
   );
-  assert.match(DIRECT_HANDOUT_SYSTEM_PROMPT, /10V|5Ω|2A/);
+  // Prompts must not overfit to concrete test numbers like 10V / 5Ω / 2A
+  assert.doesNotMatch(DIRECT_HANDOUT_SYSTEM_PROMPT, /10V|5Ω|2A/);
+  assert.doesNotMatch(LEARNING_NOTES_INSTRUCTION, /10V|5Ω|2A/);
 
   // 2. Economics lecture discussing GDP must NEVER be corrupted or altered
   const econRaw =
@@ -602,4 +615,139 @@ test('regression: simplified 5-step pipeline uses concise prompts, omits Stage 3
   assert.match(normalizedFallback, /總體經濟學/);
   assert.match(normalizedFallback, /GDP/);
   assert.match(normalizedFallback, /[，。]/);
+});
+
+test('NKUST iAI model filtering excludes non-chat models and sets Furen-std / Furen-omni defaults', () => {
+  const officialIds = [
+    'Asr',
+    'Speaker',
+    'Embedding',
+    'Pic-large',
+    'Furen-reranker',
+    'Furen-coder',
+    'Furen-std',
+    'Furen-omni',
+    'Pic-small',
+    'Furen-max',
+    'Furen-large',
+    'Nkust',
+    'Furen-agent',
+  ];
+
+  for (const blocked of [
+    'Asr',
+    'Speaker',
+    'Embedding',
+    'Furen-reranker',
+    'Pic-large',
+    'Pic-small',
+  ]) {
+    assert.equal(
+      isNonChatModelId(blocked),
+      true,
+      `${blocked} must be excluded`,
+    );
+  }
+
+  const selectable = filterSelectableLlmModels(officialIds);
+  const aliases = selectable.map((m) => m.alias);
+  assert.deepEqual(aliases, [
+    'Furen-std',
+    'Furen-large',
+    'Furen-omni',
+    'Furen-coder',
+    'Furen-agent',
+    'Furen-max',
+    'Nkust',
+  ]);
+  assert.equal(DEFAULT_SUMMARY_MODEL, 'Furen-std');
+  assert.equal(DEFAULT_FAST_MODEL, 'Furen-omni');
+  assert.equal(
+    resolveStage1Model('Furen-std', 'summary', selectable),
+    'Furen-omni',
+  );
+  assert.equal(
+    resolveStage1Model('Furen-large', 'summary', selectable),
+    'Furen-omni',
+  );
+  assert.equal(
+    resolveStage1Model('Furen-large', 'transcript', selectable),
+    'Furen-large',
+  );
+
+  const byAlias = Object.fromEntries(LLM_MODELS.map((m) => [m.alias, m]));
+  assert.equal(byAlias['Furen-std'].contextLength, 262_144);
+  assert.equal(byAlias['Furen-omni'].contextLength, 262_144);
+  assert.equal(byAlias['Furen-large'].contextLength, 1_048_576);
+  assert.equal(byAlias['Furen-coder'].contextLength, 1_048_576);
+  assert.equal(byAlias['Furen-agent'].contextLength, 1_048_576);
+  assert.equal(
+    byAlias['Furen-agent'].proposedBase,
+    'nemotron-labs-cascade-3-30b',
+  );
+  assert.equal(byAlias['Furen-max'].proposedBase, 'inkling-2-small');
+  assert.equal(byAlias['Furen-max'].contextLength, 131_072);
+  assert.equal(byAlias['Nkust'].contextLength, 131_072);
+});
+
+test('export layer strips filler excuse lines and empty sections, and protects short-transcript specs', () => {
+  const rawNotes = [
+    '## 這堂課在講什麼',
+    '',
+    '本堂課介紹電路分析基本觀念。',
+    '',
+    '## 歐姆定律',
+    '',
+    '電壓與電流呈正比關係 $V = IR$。',
+    '',
+    '## 老師可能會考的考題',
+    '',
+    '本課為導論課，不適合提供考題。',
+    '',
+    '## 總整理表',
+    '',
+    '- 不適用。',
+    '',
+    '## 符號與單位',
+    '',
+    '無相關內容。',
+    '',
+    '## 補充範例',
+    '',
+    '### 小節一',
+    '',
+    '本段略。',
+  ].join('\n');
+
+  const cleaned = stripEmptyAndFillerSections(rawNotes);
+  assert.match(cleaned, /## 這堂課在講什麼/);
+  assert.match(cleaned, /## 歐姆定律/);
+  assert.doesNotMatch(
+    cleaned,
+    /老師可能會考的考題|總整理表|符號與單位|補充範例|小節一|不適合|不適用|無相關內容|本段略/,
+  );
+
+  // Short transcript (< 200 chars) numeric+unit grounding strips unsourced specs cleanly without warnings
+  const shortSource = '今天講歐姆定律，電源是 10V、電阻 5Ω，所以電流 2A。';
+  const shortNote = [
+    '## 歐姆定律',
+    '- 電源為 10V、電阻 5Ω、電流 2A。',
+    '- **工作頻率**：72MHz',
+    '- 補充說明（64KB Flash）。',
+  ].join('\n');
+  const grounded = enforceSourceGrounding(shortNote, shortSource);
+  assert.match(grounded, /10V/);
+  assert.match(grounded, /5Ω/);
+  assert.match(grounded, /2A/);
+  assert.doesNotMatch(grounded, /72MHz|64KB|Datasheet|待確認/);
+});
+
+test('Web s2twp conversion converts Mainland electronics/tech idioms to Taiwan terminology identically to Rust', async () => {
+  const input =
+    '电子学课程复习二极管与晶体管原理，二極管和晶體管常搭配软件与硬件架构，保留 `二极管 = "diode"`。';
+  const out = await toTraditionalStudyText(input);
+  assert.match(out, /電子學課程複習二極體與電晶體原理/);
+  assert.match(out, /二極體和電晶體常搭配軟體與硬體架構/);
+  assert.match(out, /`二极管 = "diode"`/);
+  assert.doesNotMatch(out, /二極管|晶體管|软件|硬件/);
 });
